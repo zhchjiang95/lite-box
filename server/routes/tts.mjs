@@ -12,9 +12,11 @@
 import crypto from 'node:crypto'
 import { sharedCache } from '../lib/cache.mjs'
 import { serverConfig } from '../lib/config.mjs'
+import { getDb } from '../lib/db.mjs'
 import { sendJson, setSecurityHeaders } from '../lib/http.mjs'
 import { extractClientIp } from '../lib/logger.mjs'
 import { createDailyQuotaStore } from '../lib/quota.mjs'
+import { resolveAuthUser } from './auth.mjs'
 
 const {
   enabled: ENABLE_TTS,
@@ -267,10 +269,38 @@ function isUnlockedByToken(req, parsedUrl) {
   return crypto.timingSafeEqual(a, b)
 }
 
-/** 计算当前请求 IP 的当日配额状态（本机与外网完全统一流程，无本机特权） */
+/** 计算当前请求的权限与配额状态（启用账号系统时默认登录后解锁无限次使用；旧模式兼容每日限额与口令） */
 function getQuotaSnapshot(req, parsedUrl) {
   const ip = extractClientIp(req, serverConfig.trustProxy)
-  const unlocked = isUnlockedByToken(req, parsedUrl)
+  const authReady = Boolean(serverConfig.auth.enabled && getDb())
+  const authUser = authReady ? resolveAuthUser(req) : null
+  const unlockedByToken = isUnlockedByToken(req, parsedUrl)
+  const loggedIn = Boolean(authUser)
+  const unlocked = loggedIn || unlockedByToken
+
+  // 账号系统已启用：统一采用「登录后即可使用」模式
+  if (authReady) {
+    return {
+      ip,
+      date: quotaStore.getDate(),
+      requiresLogin: true,
+      loggedIn,
+      user: authUser
+        ? { id: authUser.id, nickname: authUser.nickname, email: authUser.email, role: authUser.role }
+        : null,
+      hasUnlockToken: false,
+      unlocked,
+      unlimited: unlocked,
+      dailyFreeLimit: 0,
+      usedToday: 0,
+      remainingToday: unlocked ? null : 0,
+      freeMaxChars: TTS_FREE_MAX_CHARS,
+      maxChars: TTS_MAX_CHARS,
+      effectiveMaxChars: unlocked ? TTS_MAX_CHARS : TTS_FREE_MAX_CHARS,
+    }
+  }
+
+  // 未启用账号系统时的优雅降级（保留原有 IP 每日免费额度逻辑）
   const unlimited = unlocked || TTS_DAILY_FREE_LIMIT < 0
   const usedToday = quotaStore.getUsed('tts', ip)
   const remainingToday = unlimited ? null : Math.max(0, TTS_DAILY_FREE_LIMIT - usedToday)
@@ -279,6 +309,9 @@ function getQuotaSnapshot(req, parsedUrl) {
   return {
     ip,
     date: quotaStore.getDate(),
+    requiresLogin: false,
+    loggedIn: false,
+    user: null,
     hasUnlockToken: Boolean(TTS_TOKEN),
     unlocked,
     unlimited,
@@ -631,6 +664,9 @@ export async function handleTtsRoutes(req, res, pathname, parsedUrl) {
     sendJson(req, res, 200, {
       enabled: ENABLE_TTS,
       available: Boolean(ENABLE_TTS && msEdgeTtsMod),
+      requiresLogin: q.requiresLogin,
+      loggedIn: q.loggedIn,
+      user: q.user,
       hasUnlockToken: q.hasUnlockToken,
       unlocked: q.unlocked,
       unlimited: q.unlimited,
@@ -731,12 +767,21 @@ export async function handleTtsRoutes(req, res, pathname, parsedUrl) {
   if (pathname === '/api/tts/synthesize' && req.method === 'POST') {
     const quota = getQuotaSnapshot(req, parsedUrl)
 
-    // 额度前置拦截：未解锁且免费额度为 0 -> 需口令；已耗尽今日免费次数 -> 429
+    // 权限前置拦截：启用账号系统后需先登录；旧模式回退至 IP 每日免费额度
     if (!quota.unlimited) {
+      if (quota.requiresLogin && !quota.loggedIn) {
+        sendJson(req, res, 401, {
+          code: 401,
+          requiresLogin: true,
+          message: '请先登录账号后再使用 Edge 神经语音合成',
+          quota,
+        })
+        return true
+      }
       if (quota.dailyFreeLimit === 0) {
         sendJson(req, res, 401, {
           code: 401,
-          message: '文字转语音已设为口令专享模式，请先输入访问口令解锁',
+          message: '文字转语音已设为受限模式，请先登录后使用',
           quota,
         })
         return true
@@ -744,7 +789,7 @@ export async function handleTtsRoutes(req, res, pathname, parsedUrl) {
       if ((quota.remainingToday ?? 0) <= 0) {
         sendJson(req, res, 429, {
           code: 429,
-          message: `今日免费额度（${quota.dailyFreeLimit} 次/天）已用完，明日 00:00 自动重置；站主可输入口令立即解除限制`,
+          message: `今日免费额度（${quota.dailyFreeLimit} 次/天）已用完，明日 00:00 自动重置`,
           quota,
         })
         return true
@@ -848,6 +893,9 @@ export async function handleTtsRoutes(req, res, pathname, parsedUrl) {
         cues: indexedCues,
         srt,
         quota: {
+          requiresLogin: nextQuota.requiresLogin,
+          loggedIn: nextQuota.loggedIn,
+          user: nextQuota.user,
           hasUnlockToken: nextQuota.hasUnlockToken,
           unlocked: nextQuota.unlocked,
           unlimited: nextQuota.unlimited,

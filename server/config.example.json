@@ -28,6 +28,33 @@
     "allowPrivateIp": false,
     "maxConcurrent": 16
   },
+  "db": {
+    "path": "./data/litebox.db"
+  },
+  "auth": {
+    "enabled": true,
+    "allowRegister": true,
+    "sessionDays": 30,
+    "codeTtlMinutes": 10,
+    "adminEmails": ["i@fiume.cn"],
+    "firstUserIsAdmin": true
+  },
+  "mail": {
+    "provider": "resend",
+    "fromName": "轻匣 LiteBox",
+    "fromEmail": "noreply@notify.fiume.cn",
+    "dailyIpLimit": 20,
+    "resend": {
+      "apiKey": "re_请替换为你的Resend_API_Key"
+    },
+    "smtp": {
+      "host": "smtp.qq.com",
+      "port": 465,
+      "secure": true,
+      "user": "i@fiume.cn",
+      "pass": "若改用QQ域名邮箱SMTP请填16位授权码"
+    }
+  },
   "logging": {
     "enabled": true,
     "dir": "./logs",

@@ -6,9 +6,8 @@ import {
   Download,
   FileText,
   Headphones,
-  KeyRound,
   Loader2,
-  Lock,
+  LogIn,
   Mic,
   Pause,
   Play,
@@ -16,6 +15,7 @@ import {
   Sparkles,
   Square,
   Subtitles,
+  UserPlus,
   Users,
   Volume2,
   WifiOff,
@@ -25,6 +25,7 @@ import { Switch } from '@/components/ui/field'
 import { Segmented } from '@/components/ui/segmented'
 import { downloadBlob } from '@/lib/file'
 import { cn } from '@/lib/utils'
+import { useAuth } from '@/stores/auth'
 import {
   base64ToBlob,
   buildPreviewUrl,
@@ -36,12 +37,9 @@ import {
   formatBytes,
   formatCueTime,
   formatDurationMs,
-  loadTtsToken,
   parseDialogueScript,
-  saveTtsToken,
   splitBrowserSentences,
   synthesizeSpeech,
-  verifyTtsToken,
   type EdgeVoiceItem,
   type ScriptMode,
   type SubtitleCue,
@@ -58,11 +56,9 @@ export default function TextToSpeechTool() {
   const [scriptMode, setScriptMode] = useState<ScriptMode>('single')
   const [text, setText] = useState<string>(DEMO_SINGLE_TEXT)
 
-  // 后端状态与鉴权
-  const [token, setToken] = useState<string>(() => loadTtsToken())
-  const [tokenInput, setTokenInput] = useState<string>(() => loadTtsToken())
-  const [showUnlockBox, setShowUnlockBox] = useState<boolean>(false)
-  const [verifyingToken, setVerifyingToken] = useState<boolean>(false)
+  // 后端状态与账号登录态联动
+  const authUser = useAuth((s) => s.user)
+  const openAuthModal = useAuth((s) => s.openModal)
   const [status, setStatus] = useState<TtsServiceStatus | null>(null)
   const [statusError, setStatusError] = useState<string | null>(null)
   const [loadingStatus, setLoadingStatus] = useState<boolean>(true)
@@ -120,15 +116,12 @@ export default function TextToSpeechTool() {
     }
   }, [])
 
-  // 加载后端 TTS 状态与音色目录（仅主动发一次，绝不死循环）
-  const loadBackend = useCallback(async (activeToken: string) => {
+  // 加载后端 TTS 状态与音色目录（登录态变化时自动重新检测解锁状态）
+  const loadBackend = useCallback(async () => {
     setLoadingStatus(true)
     setStatusError(null)
     try {
-      const [st, voiceRes] = await Promise.all([
-        fetchTtsStatus(activeToken),
-        fetchTtsVoices(activeToken),
-      ])
+      const [st, voiceRes] = await Promise.all([fetchTtsStatus(), fetchTtsVoices()])
       setStatus(st)
       setVoices(voiceRes.voices)
     } catch (err) {
@@ -140,8 +133,8 @@ export default function TextToSpeechTool() {
   }, [])
 
   useEffect(() => {
-    loadBackend(token)
-  }, [loadBackend, token])
+    loadBackend()
+  }, [loadBackend, authUser?.id])
 
   // 加载浏览器原生语音包（中文优先排序）
   useEffect(() => {
@@ -198,7 +191,7 @@ export default function TextToSpeechTool() {
     }
     try {
       previewAudioRef.current?.pause()
-      const audio = new Audio(buildPreviewUrl(voiceId, token))
+      const audio = new Audio(buildPreviewUrl(voiceId))
       previewAudioRef.current = audio
       setPreviewingVoiceId(voiceId)
       audio.onended = () => setPreviewingVoiceId(null)
@@ -215,6 +208,11 @@ export default function TextToSpeechTool() {
 
   // Edge 神经语音合成 MP3 + SRT
   const handleSynthesize = async () => {
+    if (status?.requiresLogin && !status.loggedIn) {
+      toast.info('请先登录账号后再使用 Edge 神经语音合成')
+      openAuthModal('login')
+      return
+    }
     const trimmed = text.trim()
     if (!trimmed) {
       toast.error('请先输入要转换为语音的文字')
@@ -222,11 +220,7 @@ export default function TextToSpeechTool() {
     }
     const effectiveLimit = status?.effectiveMaxChars ?? status?.maxChars ?? 1000
     if (trimmed.length > effectiveLimit) {
-      toast.error(
-        status?.unlocked
-          ? `当前字数 ${trimmed.length} 超过单次上限 ${effectiveLimit} 字`
-          : `免费体验单次上限为 ${effectiveLimit} 字（当前 ${trimmed.length} 字），可缩减文本或输入口令解锁 ${status?.maxChars ?? 15000} 字`,
-      )
+      toast.error(`当前字数 ${trimmed.length} 超过单次上限 ${effectiveLimit} 字`)
       return
     }
 
@@ -254,7 +248,7 @@ export default function TextToSpeechTool() {
               includeSpeakerInSrt: false,
             }
 
-      const res = await synthesizeSpeech(token, payload)
+      const res = await synthesizeSpeech(payload)
       if (res.quota) {
         setStatus((prev) => (prev ? { ...prev, ...res.quota } : prev))
       }
@@ -279,8 +273,8 @@ export default function TextToSpeechTool() {
       )
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '语音合成失败')
-      // 若额度变化（如 429）同步一次最新状态
-      loadBackend(token).catch(() => {})
+      // 若额度或登录态变化，同步一次最新状态
+      loadBackend().catch(() => {})
     } finally {
       setSynthesizing(false)
     }
@@ -360,36 +354,6 @@ export default function TextToSpeechTool() {
     })
   }
 
-  const handleSaveToken = async (e: React.FormEvent) => {
-    e.preventDefault()
-    const trimmed = tokenInput.trim()
-    if (!trimmed) {
-      toast.error('请输入解锁口令')
-      return
-    }
-    setVerifyingToken(true)
-    try {
-      const res = await verifyTtsToken(trimmed)
-      saveTtsToken(trimmed)
-      setToken(trimmed)
-      setStatus((prev) => (prev ? { ...prev, ...res.quota } : prev))
-      setShowUnlockBox(false)
-      toast.success('口令验证通过，已解锁无限次合成与长文额度！')
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : '口令验证失败')
-    } finally {
-      setVerifyingToken(false)
-    }
-  }
-
-  const handleLockToken = () => {
-    saveTtsToken('')
-    setToken('')
-    setTokenInput('')
-    setShowUnlockBox(false)
-    toast.info('已退出站主口令模式，恢复为每日免费额度')
-  }
-
   const activeCueIndex = useMemo(() => {
     if (!resultMeta) return -1
     return resultMeta.cues.findIndex(
@@ -397,8 +361,9 @@ export default function TextToSpeechTool() {
     )
   }, [resultMeta, audioCurrentMs])
 
+  const needLogin = Boolean(status?.available && status.requiresLogin && !status.loggedIn)
   const quotaExhausted = Boolean(
-    status?.available && !status.unlimited && (status.remainingToday ?? 0) <= 0,
+    status?.available && !status.requiresLogin && !status.unlimited && (status.remainingToday ?? 0) <= 0,
   )
   const canSynthesizeNow = Boolean(status?.available && !quotaExhausted)
   const effectiveMaxChars = status?.effectiveMaxChars ?? status?.maxChars ?? 1000
@@ -453,8 +418,20 @@ export default function TextToSpeechTool() {
                 {status.unlocked ? (
                   <span className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 font-medium text-emerald-700 dark:text-emerald-400">
                     <CheckCircle2 className="h-3.5 w-3.5" />
-                    口令已解锁 · 无限次（上限 {status.maxChars.toLocaleString()} 字）
+                    {status.loggedIn
+                      ? `已登录解锁 · 无限次（上限 ${status.maxChars.toLocaleString()} 字）`
+                      : `已解锁 · 无限次（上限 ${status.maxChars.toLocaleString()} 字）`}
                   </span>
+                ) : needLogin ? (
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={() => openAuthModal('login')}
+                    className="h-7 px-3 text-xs"
+                  >
+                    <LogIn className="mr-1 h-3.5 w-3.5" />
+                    登录解锁合成
+                  </Button>
                 ) : status.unlimited ? (
                   <span className="inline-flex items-center gap-1.5 font-medium text-emerald-600 dark:text-emerald-400">
                     <CheckCircle2 className="h-4 w-4" />
@@ -476,24 +453,6 @@ export default function TextToSpeechTool() {
                     次（≤ {status.freeMaxChars.toLocaleString()} 字/次）
                   </span>
                 )}
-
-                {status.hasUnlockToken &&
-                  (status.unlocked ? (
-                    <Button variant="ghost" size="sm" onClick={handleLockToken} className="h-7 px-2 text-xs">
-                      <Lock className="mr-1 h-3 w-3" />
-                      锁定
-                    </Button>
-                  ) : (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => setShowUnlockBox((v) => !v)}
-                      className="h-7 px-2.5 text-xs"
-                    >
-                      <KeyRound className="mr-1 h-3 w-3" />
-                      口令解锁无限
-                    </Button>
-                  ))}
               </>
             ) : (
               <span className="inline-flex items-center gap-1.5 text-amber-600 dark:text-amber-400">
@@ -510,8 +469,8 @@ export default function TextToSpeechTool() {
         </div>
       </section>
 
-      {/* Edge 引擎未启动 / 额度耗尽 / 口令解锁条 */}
-      {engine === 'edge' && !loadingStatus && (!status?.available || quotaExhausted || showUnlockBox) && (
+      {/* Edge 引擎未启动 / 需登录解锁 / 额度耗尽提示条 */}
+      {engine === 'edge' && !loadingStatus && (!status?.available || needLogin || quotaExhausted) && (
         <section className="flex flex-col gap-3 rounded-2xl border border-amber-500/35 bg-card/90 p-4 shadow-sm sm:p-5">
           {!status?.available ? (
             <>
@@ -522,7 +481,7 @@ export default function TextToSpeechTool() {
                     : status?.loadError || '后端尚未安装 msedge-tts 可选依赖'}
                 </div>
                 <div className="flex items-center gap-2">
-                  <Button variant="secondary" size="sm" onClick={() => loadBackend(token)} className="h-8 text-xs">
+                  <Button variant="secondary" size="sm" onClick={() => loadBackend()} className="h-8 text-xs">
                     <RefreshCw className="mr-1 h-3.5 w-3.5" />
                     重新检测
                   </Button>
@@ -535,44 +494,38 @@ export default function TextToSpeechTool() {
                 cd server &amp;&amp; pnpm install &amp;&amp; node index.mjs
               </div>
             </>
-          ) : (
-            <div className="flex flex-col gap-3">
-              {quotaExhausted && (
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="text-sm font-bold text-foreground">
-                    {status.dailyFreeLimit === 0
-                      ? '当前站点已将神经语音设为口令专享模式'
-                      : `今日 ${status.dailyFreeLimit} 次免费神经语音额度已用完（明日 00:00 自动重置）`}
-                  </div>
-                  <Button variant="ghost" size="sm" onClick={() => setEngine('browser')} className="h-7 text-xs">
-                    切到浏览器离线朗读 →
-                  </Button>
+          ) : needLogin ? (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-1">
+                <div className="text-sm font-bold text-foreground">
+                  Edge 神经语音合成（导出 MP3 + 同步 SRT 字幕）需登录后使用
                 </div>
-              )}
-
-              {status.hasUnlockToken && !status.unlocked && (
-                <form onSubmit={handleSaveToken} className="flex flex-wrap items-center gap-2.5">
-                  <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                    <KeyRound className="h-3.5 w-3.5 text-primary" />
-                    <span>站主输入口令立即解除每日次数与字数限制：</span>
-                  </div>
-                  <input
-                    type="password"
-                    value={tokenInput}
-                    onChange={(e) => setTokenInput(e.target.value)}
-                    placeholder="输入 adminToken 或 tts.token…"
-                    className="h-9 w-56 rounded-xl border border-border/80 bg-background px-3 text-xs outline-none focus:border-primary"
-                  />
-                  <Button type="submit" size="sm" disabled={verifyingToken} className="h-9">
-                    {verifyingToken ? (
-                      <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <KeyRound className="mr-1.5 h-3.5 w-3.5" />
-                    )}
-                    验证并解锁无限
-                  </Button>
-                </form>
-              )}
+                <p className="text-xs text-muted-foreground">
+                  登录后即可免费无限次合成，单次支持最长 {status.maxChars.toLocaleString()} 字；未登录仍可试听主播样音或使用浏览器离线朗读。
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button variant="primary" size="sm" onClick={() => openAuthModal('login')} className="h-9 px-4 text-xs">
+                  <LogIn className="mr-1.5 h-3.5 w-3.5" />
+                  立即登录
+                </Button>
+                <Button variant="outline" size="sm" onClick={() => openAuthModal('register')} className="h-9 px-3.5 text-xs">
+                  <UserPlus className="mr-1.5 h-3.5 w-3.5" />
+                  邮箱注册
+                </Button>
+                <Button variant="ghost" size="sm" onClick={() => setEngine('browser')} className="h-9 text-xs">
+                  切到浏览器离线朗读 →
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-sm font-bold text-foreground">
+                今日 {status.dailyFreeLimit} 次免费神经语音额度已用完（明日 00:00 自动重置）
+              </div>
+              <Button variant="ghost" size="sm" onClick={() => setEngine('browser')} className="h-7 text-xs">
+                切到浏览器离线朗读 →
+              </Button>
             </div>
           )}
         </section>
@@ -688,14 +641,20 @@ export default function TextToSpeechTool() {
 
               {engine === 'edge' ? (
                 <Button
+                  variant="primary"
                   onClick={handleSynthesize}
-                  disabled={synthesizing || !canSynthesizeNow || text.trim().length === 0}
+                  disabled={synthesizing || (!needLogin && (!canSynthesizeNow || text.trim().length === 0))}
                   className="h-10 px-6"
                 >
                   {synthesizing ? (
                     <>
                       <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
                       正在合成高清语音与字幕…
+                    </>
+                  ) : needLogin ? (
+                    <>
+                      <LogIn className="mr-1.5 h-4 w-4" />
+                      登录后合成 MP3 + SRT
                     </>
                   ) : (
                     <>

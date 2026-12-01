@@ -16,6 +16,9 @@ export interface EdgeVoiceItem {
 }
 
 export interface TtsQuotaSnapshot {
+  requiresLogin?: boolean
+  loggedIn?: boolean
+  user?: { id: number; nickname: string; email: string; role: string } | null
   hasUnlockToken: boolean
   unlocked: boolean
   unlimited: boolean
@@ -61,8 +64,6 @@ export interface ParsedDialogueSegment {
   text: string
 }
 
-const TTS_TOKEN_KEY = 'litebox.tts.token'
-
 export const DEMO_SINGLE_TEXT =
   '欢迎使用轻匣文字转语音与配音工作台。无需昂贵会员，也无需在本地下载庞大模型，即可将任意文章、短视频文案或学习资料合成为自然流畅的真人级 MP3 语音，并同步生成毫秒级对齐的 SRT 字幕文件。'
 
@@ -76,34 +77,15 @@ export const DEMO_DIALOGUE_STORY = `[晓伊] 你听说了吗？城东老图书�
 [小北] 哎呀妈呀，你们俩别瞎琢磨了，昨晚是我路过修表顺手给它上紧了发条！
 [晓伊] 哈哈，原来虚惊一场，吓得我差点连夜写一篇悬疑小说！`
 
-export function loadTtsToken(): string {
-  try {
-    return localStorage.getItem(TTS_TOKEN_KEY) || ''
-  } catch {
-    return ''
-  }
-}
-
-export function saveTtsToken(token: string) {
-  try {
-    const trimmed = token.trim()
-    if (trimmed) localStorage.setItem(TTS_TOKEN_KEY, trimmed)
-    else localStorage.removeItem(TTS_TOKEN_KEY)
-  } catch {
-    // 忽略
-  }
-}
-
-async function requestJson<T>(url: string, token: string, init: RequestInit = {}): Promise<T> {
+async function requestJson<T>(url: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers)
-  if (token.trim()) headers.set('X-TTS-Token', token.trim())
   if (init.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json')
   }
 
   let res: Response
   try {
-    res = await fetch(url, { ...init, headers })
+    res = await fetch(url, { ...init, credentials: 'include', headers })
   } catch {
     throw new Error('无法连接到后端服务，可切换为「浏览器原生朗读」离线使用')
   }
@@ -126,49 +108,39 @@ async function requestJson<T>(url: string, token: string, init: RequestInit = {}
   return data as T
 }
 
-export function fetchTtsStatus(token: string) {
-  return requestJson<TtsServiceStatus>('/api/tts/status', token)
+export function fetchTtsStatus() {
+  return requestJson<TtsServiceStatus>('/api/tts/status')
 }
 
-export function verifyTtsToken(token: string) {
-  return requestJson<{ ok: boolean; quota: TtsQuotaSnapshot }>('/api/tts/auth', token, {
-    method: 'POST',
-  })
+export function fetchTtsVoices() {
+  return requestJson<{ voices: EdgeVoiceItem[] }>('/api/tts/voices')
 }
 
-export function fetchTtsVoices(token: string) {
-  return requestJson<{ voices: EdgeVoiceItem[] }>('/api/tts/voices', token)
-}
-
-export function synthesizeSpeech(
-  token: string,
-  payload: {
-    text?: string
-    voice?: string
-    rate?: number
-    pitch?: number
-    volume?: number
-    quality?: '96k' | '48k'
-    includeSpeakerInSrt?: boolean
-    segments?: {
-      text: string
-      voice: string
-      rate: number
-      pitch: number
-      volume: number
-      speakerLabel: string
-    }[]
-  },
-) {
-  return requestJson<SynthesizeResponse>('/api/tts/synthesize', token, {
+export function synthesizeSpeech(payload: {
+  text?: string
+  voice?: string
+  rate?: number
+  pitch?: number
+  volume?: number
+  quality?: '96k' | '48k'
+  includeSpeakerInSrt?: boolean
+  segments?: {
+    text: string
+    voice: string
+    rate: number
+    pitch: number
+    volume: number
+    speakerLabel: string
+  }[]
+}) {
+  return requestJson<SynthesizeResponse>('/api/tts/synthesize', {
     method: 'POST',
     body: JSON.stringify(payload),
   })
 }
 
-export function buildPreviewUrl(voiceId: string, token: string): string {
+export function buildPreviewUrl(voiceId: string): string {
   const params = new URLSearchParams({ voice: voiceId })
-  if (token.trim()) params.set('token', token.trim())
   return `/api/tts/preview?${params.toString()}`
 }
 

@@ -54,15 +54,32 @@ copy config.example.json config.json   # macOS / Linux 请使用 cp
 | `magnet.uploadLimitBytes` | `MAGNET_UPLOAD_LIMIT` | `524288`（512 KB/s） | BT 上传限速字节/秒，防止家用宽带上行被打满（`-1` 为不限速） |
 | `magnet.downloadLimitBytes` | `MAGNET_DOWNLOAD_LIMIT` | `-1`（不限速） | BT 下载限速字节/秒 |
 | `magnet.ffmpegPath` | `FFMPEG_PATH` | `ffmpeg` | 自定义本机 `ffmpeg` 可执行文件路径（用于 MKV / AC3 / H.265 兼容流式转码） |
-| `tts.enabled` | `ENABLE_TTS` | `true` | 是否启用 `/api/tts/*` Edge 神经语音合成模块（未安装 `msedge-tts` 时自动降级禁用） |
-| `tts.token` | `TTS_TOKEN` | 兜底复用 `adminToken` | **无限解锁口令**：未输口令按自然天免费限额放行，输入此口令后解除次数与字数限制 |
-| `tts.dailyFreeLimit` | `TTS_DAILY_FREE_LIMIT` | `3` | 每 IP 每自然天免费合成次数（持久化于 `logs/quota-YYYY-MM-DD.json`；`0`=纯口令模式，`-1`=不限次） |
+| `tts.enabled` | `ENABLE_TTS` | `true` | 是否启用 `/api/tts/*` Edge 神经语音合成模块（未安装 `msedge-tts` 时自动降级禁用）；启用账号系统后默认**登录后即可无限次使用** |
+| `tts.token` | `TTS_TOKEN` | 兜底复用 `adminToken` | 兼容参数（仅当关闭账号系统时用于旧版口令解锁） |
+| `tts.dailyFreeLimit` | `TTS_DAILY_FREE_LIMIT` | `3` | 仅在关闭账号系统时的回退配额（启用账号系统后统一要求登录后使用） |
 | `tts.freeMaxChars` | `TTS_FREE_MAX_CHARS` | `1000` | 未解锁免费体验时的单次合成字数上限 |
 | `tts.maxChars` | `TTS_MAX_CHARS` | `15000` | 口令解锁后的单次合成最大字数上限 |
 | `stream.enabled` | `ENABLE_STREAM_PROXY` | `true` | 是否启用 `/api/stream/*` 视频与直播流跨域/防盗链代理 |
 | `stream.token` | `STREAM_TOKEN` | 兜底复用 `adminToken` | **严格私有门禁**：代理视频/直播流需校验口令，防陌生人白嫖服务器带宽 |
 | `stream.allowPrivateIp` | `STREAM_ALLOW_PRIVATE_IP` | `false` | 默认拦截私网/环回 IP 防 SSRF；如需代理局域网摄像头或内网 IPTV 源可设为 `true` |
 | `stream.maxConcurrent` | `STREAM_MAX_CONCURRENT` | `16` | 同时活跃的流媒体代理连接上限 |
+| `db.path` | `DB_PATH` | `./data/litebox.db` | SQLite 单文件数据库路径（基于 Node.js 原生 `node:sqlite`，需 Node ≥ 22.5，Windows 可指向其他盘符如 `"D:/LiteBoxData/litebox.db"`） |
+| `auth.enabled` | `ENABLE_AUTH` | `true` | 是否启用 `/api/auth/*` 邮箱注册与登录系统（未满足 Node 版本或关闭时自动隐藏前端入口，不影响工具使用） |
+| `auth.allowRegister` | `AUTH_ALLOW_REGISTER` | `true` | 是否开放新用户自助邮箱注册；仅自己使用时可在注册完首个管理员账号后改为 `false` |
+| `auth.sessionDays` | `AUTH_SESSION_DAYS` | `30` | `HttpOnly` Cookie 登录态有效天数 |
+| `auth.codeTtlMinutes` | `AUTH_CODE_TTL_MINUTES` | `10` | 6 位邮箱验证码有效分钟数 |
+| `auth.adminEmails` | `AUTH_ADMIN_EMAILS` | `[]` | 管理员邮箱白名单（环境变量用逗号分隔） |
+| `auth.firstUserIsAdmin` | `AUTH_FIRST_USER_ADMIN` | `true` | 当 `adminEmails` 为空时，首个完成注册的邮箱账号自动成为管理员 |
+| `mail.provider` | `MAIL_PROVIDER` | `console` | 邮件发送驱动：`resend`（推荐自有域名）、`smtp`（支持 QQ 域名邮箱 / 腾讯企业邮 / 163）、`console`（本地终端打印验证码，零额度消耗） |
+| `mail.fromName` | `MAIL_FROM_NAME` | `轻匣 LiteBox` | 邮件发件人显示名称 |
+| `mail.fromEmail` | `MAIL_FROM_EMAIL` | 空 | 发件邮箱地址（如 `noreply@notify.fiume.cn` 或 QQ 域名邮箱 `notice@fiume.cn`） |
+| `mail.dailyIpLimit` | `MAIL_DAILY_IP_LIMIT` | `20` | 单 IP 24 小时发送验证码次数上限（防刷爆免费额度） |
+| `mail.resend.apiKey` | `RESEND_API_KEY` | 空 | Resend API Key（`provider = "resend"` 时必填） |
+| `mail.smtp.host` | `SMTP_HOST` | 空 | SMTP 服务器地址（个人 QQ 邮箱 `smtp.qq.com`，腾讯企业邮 `smtp.exmail.qq.com`） |
+| `mail.smtp.port` | `SMTP_PORT` | `465` | SMTP 端口（`465` 隐式 TLS / `587` STARTTLS） |
+| `mail.smtp.secure` | `SMTP_SECURE` | `true` | `true` 为 465 隐式 TLS，`false` 为 587 STARTTLS |
+| `mail.smtp.user` | `SMTP_USER` | 空 | SMTP 登录账号（一般与发件邮箱一致） |
+| `mail.smtp.pass` | `SMTP_PASS` | 空 | SMTP 授权码（非邮箱登录密码） |
 | `logging.enabled` | `LOG_ENABLED` | `true` | 是否启用访问日志与按 IP/功能维度聚合统计 |
 | `logging.dir` | `LOG_DIR` | `./logs`（`server/logs`） | 日志与统计文件落盘目录（Windows 可指向其他盘符如 `"D:/LiteBoxLogs"`） |
 | `logging.retentionDays` | `LOG_RETENTION_DAYS` | `14` | 按天轮转并自动清理超过指定天数的过期日志，严控磁盘空间 |
@@ -75,16 +92,23 @@ copy config.example.json config.json   # macOS / Linux 请使用 cp
 
 ```text
 server/
-├─ index.mjs              # 入口：HTTP 服务启动、路由分发、WS 挂载与优雅退出
+├─ index.mjs              # 入口：HTTP 服务启动、SQLite 初始化、路由分发、WS 挂载与优雅退出
 ├─ config.example.json    # 服务端配置模板（复制为 config.json 生效，已在 .gitignore 中忽略）
+├─ data/                  # SQLite 数据目录（默认 litebox.db，已在 .gitignore 中忽略）
 ├─ lib/
 │  ├─ config.mjs          # 统一配置加载器（环境变量 > server/config.json > 默认值）
-│  ├─ logger.mjs          # 按天轮转访问日志（JSONL 明细 + 按 IP/功能聚合统计 JSON）与运维查询接口
+│  ├─ db.mjs              # 原生 node:sqlite 持久化底座（users / sessions / email_codes / reminders / notification_logs / app_settings / alert_events）
+│  ├─ mailer.mjs          # 零依赖统一发信引擎（Resend HTTPS API + 原生 TLS/STARTTLS SMTP + Console 调试）
+│  ├─ notify.mjs          # 管理员通知偏好持久化与统一事件派发（新用户注册提醒 / 平台预警 / 倒数日抄送）
+│  ├─ alerts.mjs          # 平台安全与宿主机运行预警引擎（5xx 激增 / 单 IP 爆破与高频 / 内存与磁盘巡检 / 启动通知 + 冷却去重）
+│  ├─ logger.mjs          # 按天轮转访问日志（关联登录用户 + 按用户/IP/功能三维聚合 + 多维分页筛选接口）
 │  ├─ quota.mjs           # 零数据库按自然天 + IP 配额持久化模块（quota-YYYY-MM-DD.json）
 │  ├─ http.mjs            # 公共安全头、sendJson/sendText 与并发池控制器
 │  ├─ cache.mjs           # 通用 TTL + 容量上限内存缓存（带统计与防阻塞退出定时器）
 │  └─ static.mjs          # Brotli/Gzip 静态资源托管、64MB 压缩热缓存与 SPA/PWA 回退
 ├─ routes/
+│  ├─ auth.mjs            # /api/auth/* 邮箱验证码注册、登录、重置密码、资料更新与管理员测试发信
+│  ├─ admin.mjs           # /api/admin/* 管理员后台（用户列表与管理、通知开关配置、发信审计日志）
 │  ├─ speedtest.mjs       # /api/speedtest/* 局域网与自建节点网速测试接口
 │  ├─ sporttery.mjs       # /api/sporttery/results（兼容 /api/matches/results）体彩赛果代理与缓存
 │  ├─ magnet.mjs          # /api/magnet/* 磁力/种子按需流媒体、ffmpeg 兼容转码与省磁盘缓存管理
@@ -92,6 +116,53 @@ server/
 │  └─ stream.mjs          # /api/stream/* 视频/直播流跨域与防盗链代理（自动重写 M3U8、SSRF 防护）
 └─ signaling.mjs          # /ws/lan 局域网设备发现、WebRTC 信令与极端网络中转兜底
 ```
+
+## 账号系统、SQLite 持久化与邮件通知配置
+
+基于 Node.js 原生内置模块 `node:sqlite`（Node ≥ 22.5 / 26+ 开箱即用，零第三方依赖），单文件 `server/data/litebox.db` 保存用户、会话、6 位验证码、发信日志与后续「倒数日 / 平台预警」定时任务表。
+
+### 发信方式对比与推荐配置
+
+1. **方案 A（推荐）：Resend + 自有子域名（如 `notify.fiume.cn`）**
+   - 免费额度：每月 **3,000 封**（每天 100 封），自带投递日志与高到达率；
+   - **与现有 QQ 域名邮箱零冲突**：根域名继续走 QQ 邮箱收发人工邮件，仅在 Resend 后台添加子域名 `notify.fiume.cn`，并按提示在腾讯云 DNS 解析添加该子域名的 `TXT (DKIM/SPF)` 与 `MX` 记录，发件人设为 `noreply@notify.fiume.cn`；
+   - 在 `server/config.json` 中设置：
+     ```json
+     "mail": {
+       "provider": "resend",
+       "fromName": "轻匣 LiteBox",
+       "fromEmail": "noreply@notify.fiume.cn",
+       "resend": { "apiKey": "re_你的APIKey" }
+     }
+     ```
+2. **方案 B（零新增配置）：直接使用已有的 QQ 域名邮箱 SMTP**
+   - 已有 QQ 域名邮箱可直接作为系统发信邮箱，收件人看到的发件地址即你的域名邮箱；
+   - 在 QQ 邮箱网页版 →「设置 → 账号 → POP3/SMTP 服务」开启服务并获取 **16 位授权码**（非登录密码）；
+   - 在 `server/config.json` 中设置：
+     ```json
+     "mail": {
+       "provider": "smtp",
+       "fromName": "轻匣 LiteBox",
+       "fromEmail": "notice@fiume.cn",
+       "smtp": {
+         "host": "smtp.qq.com",
+         "port": 465,
+         "secure": true,
+         "user": "你的QQ邮箱或域名邮箱",
+         "pass": "16位SMTP授权码"
+       }
+     }
+     ```
+   - 腾讯企业邮（`exmail.qq.com`）只需将 `host` 改为 `smtp.exmail.qq.com`。
+3. **方案 C（本地联调）：`console` 模式（默认）**
+   - 不消耗发信额度，6 位验证码与测试邮件正文直接打印在服务端终端。
+
+> **管理员后台、访问日志与平台预警**：首个注册的账号会自动成为管理员，侧栏用户名后将展示「管理员」标识并解锁 **`/admin` 管理后台**，包含五大模块：
+> 1. **用户管理**：查看全部注册用户、注册时间、最近登录与在线设备，支持角色切换、强制下线与删除；
+> 2. **访问日志**：自动关联登录账号与游客身份，支持按日期、用户/游客、状态码、IP 与关键词筛选明细，以及按用户 / 功能热度 / 来源 IP 三维聚合分析；
+> 3. **平台预警**：实时监测宿主机内存与磁盘空间，联动访问日志自动捕获 5xx 错误激增、单 IP 鉴权爆破（401/403/429）、异常高频请求与服务重启事件，内置冷却期防刷屏并自动推送邮件告警；
+> 4. **通知开关**：独立控制新用户注册提醒、平台预警提醒、倒数日抄送与发信异常告警，支持自定义接收邮箱；
+> 5. **发信日志**：审计近期所有邮件投递状态并支持一键测试发信。
 
 ## 磁力在线播放（Windows 部署与安全指南）
 

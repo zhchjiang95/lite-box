@@ -1,7 +1,10 @@
+import { useEffect } from 'react'
 import { Outlet, ScrollRestoration } from 'react-router'
 import { Toaster } from 'sonner'
 import { useThemeEffect } from '@/hooks'
+import { useAuth } from '@/stores/auth'
 import { useSettings } from '@/stores/settings'
+import { AuthModal } from '../AuthModal'
 import { AuroraBackground } from '../Brand'
 import { TooltipProvider } from '../ui/tooltip'
 import { Sidebar } from './Sidebar'
@@ -12,6 +15,12 @@ import { CommandMenu } from './CommandMenu'
 export function AppLayout() {
   useThemeEffect()
   const theme = useSettings((s) => s.theme)
+  const initAuth = useAuth((s) => s.init)
+
+  useEffect(() => {
+    void initAuth()
+  }, [initAuth])
+
   return (
     <TooltipProvider delayDuration={300}>
       <AuroraBackground />
@@ -23,6 +32,7 @@ export function AppLayout() {
       </div>
       <MobileNav />
       <CommandMenu />
+      <AuthModal />
       <Toaster
         position="top-center"
         richColors

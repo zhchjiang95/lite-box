@@ -1,6 +1,7 @@
 import { NavLink, useLocation } from 'react-router'
 import { AnimatePresence, motion } from 'motion/react'
-import { Home, LayoutGrid, Search, Star } from 'lucide-react'
+import { Home, LayoutGrid, Search, Star, UserCircle2 } from 'lucide-react'
+import { useAuth } from '@/stores/auth'
 import { useSettings, useUI } from '@/stores/settings'
 import { cn } from '@/lib/utils'
 import { applyThemeWithTransition, getNextTheme, themeMeta } from '../ThemeToggle'
@@ -12,11 +13,14 @@ const tabs = [
   { to: '/favorites', label: '收藏', icon: Star },
 ]
 
-/** 移动端底部导航（包含主题切换入口） */
+/** 移动端底部导航（包含主题切换与可选账号入口） */
 export function MobileNav() {
   const { pathname } = useLocation()
   const setCommandOpen = useUI((s) => s.setCommandOpen)
   const theme = useSettings((s) => s.theme)
+  const authAvailable = useAuth((s) => s.available)
+  const authUser = useAuth((s) => s.user)
+  const openAuthModal = useAuth((s) => s.openModal)
   const nextTheme = getNextTheme(theme)
   const ThemeIcon = themeMeta[theme].icon
 
@@ -28,7 +32,7 @@ export function MobileNav() {
 
   return (
     <nav className="glass pb-safe fixed inset-x-0 bottom-0 z-30 border-x-0 border-b-0 lg:hidden">
-      <div className="mx-auto grid h-16 max-w-lg grid-cols-5">
+      <div className={cn('mx-auto grid h-16 max-w-lg', authAvailable ? 'grid-cols-6' : 'grid-cols-5')}>
         {tabs.map((t) => {
           const active = isActive(t.to)
           const inner = (
@@ -81,6 +85,27 @@ export function MobileNav() {
           </span>
           <span className="relative text-[11px] font-medium">{themeMeta[theme].shortLabel}</span>
         </button>
+
+        {/* 移动端账号入口（仅后端认证就绪时显示） */}
+        {authAvailable && (
+          <button
+            type="button"
+            onClick={() => openAuthModal()}
+            aria-label={authUser ? `账号：${authUser.nickname}` : '登录或注册'}
+            className={cn(
+              'relative flex flex-col items-center justify-center gap-1 pt-1 transition-colors active:scale-95',
+              authUser ? 'text-primary' : 'text-muted-foreground',
+            )}
+          >
+            <span className="relative flex size-5 items-center justify-center">
+              <UserCircle2 className="size-5" strokeWidth={authUser ? 2.3 : 2} />
+              {authUser && (
+                <span className="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-emerald-500 ring-2 ring-background" />
+              )}
+            </span>
+            <span className="relative text-[11px] font-medium">{authUser ? '我的' : '登录'}</span>
+          </button>
+        )}
       </div>
     </nav>
   )

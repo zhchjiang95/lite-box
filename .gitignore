@@ -6,4 +6,5 @@ dev-dist
 *.tsbuildinfo
 server/config.json
 server/logs
+server/data
 

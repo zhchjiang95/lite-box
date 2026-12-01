@@ -13,6 +13,7 @@ export const router = createBrowserRouter([
       { path: 'categories', lazy: async () => ({ Component: (await import('@/pages/Category')).CategoriesPage }) },
       { path: 'category/:id', lazy: async () => ({ Component: (await import('@/pages/Category')).CategoryPage }) },
       { path: 'favorites', lazy: async () => ({ Component: (await import('@/pages/Favorites')).default }) },
+      { path: 'admin', lazy: async () => ({ Component: (await import('@/pages/Admin')).default }) },
       { path: 'tools/:id', lazy: async () => ({ Component: (await import('@/pages/ToolPage')).default }) },
       { path: '*', Component: NotFound },
     ],

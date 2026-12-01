@@ -1,8 +1,9 @@
 import { NavLink, useLocation } from 'react-router'
 import { motion } from 'motion/react'
-import { Home, Star, Search, PanelLeftClose, PanelLeftOpen, ShieldCheck } from 'lucide-react'
+import { Home, Star, Search, PanelLeftClose, PanelLeftOpen, ShieldCheck, Shield, UserCircle2, LayoutDashboard } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { categories, tools } from '@/registry'
+import { useAuth } from '@/stores/auth'
 import { useSettings, useUI } from '@/stores/settings'
 import { cn, isMac } from '@/lib/utils'
 import { Logo } from '../Brand'
@@ -72,6 +73,9 @@ export function Sidebar() {
   const collapsed = useSettings((s) => s.sidebarCollapsed)
   const toggle = useSettings((s) => s.toggleSidebar)
   const setCommandOpen = useUI((s) => s.setCommandOpen)
+  const authAvailable = useAuth((s) => s.available)
+  const authUser = useAuth((s) => s.user)
+  const openAuthModal = useAuth((s) => s.openModal)
   const { pathname } = useLocation()
 
   return (
@@ -128,6 +132,20 @@ export function Sidebar() {
           collapsed={collapsed}
           active={pathname === '/favorites'}
         />
+        {authAvailable && authUser?.role === 'admin' && (
+          <NavItem
+            to="/admin"
+            icon={<LayoutDashboard className="size-[18px]" />}
+            label="管理后台"
+            collapsed={collapsed}
+            active={pathname === '/admin'}
+            extra={
+              <span className="bg-primary/15 text-primary rounded-full px-1.5 py-0.5 text-[10px] font-medium">
+                Admin
+              </span>
+            }
+          />
+        )}
         <div className={cn('text-muted-foreground px-3 pt-5 pb-2 text-xs font-medium', collapsed && 'px-0 text-center')}>
           {collapsed ? '·' : '工具分类'}
         </div>
@@ -158,6 +176,68 @@ export function Sidebar() {
             <span className="leading-relaxed">所有处理均在浏览器本地完成，文件不会上传到任何服务器。</span>
           </div>
         )}
+        {/* 账号登录与个人中心入口（仅后端 SQLite 认证就绪时展示） */}
+        {authAvailable &&
+          (() => {
+            const btn = (
+              <button
+                type="button"
+                onClick={() => openAuthModal()}
+                className={cn(
+                  'bg-foreground/[0.04] hover:bg-foreground/[0.08] flex w-full items-center gap-2.5 rounded-xl border border-transparent px-2.5 py-2 text-left transition-colors',
+                  authUser && 'border-border/70 bg-card-solid/70',
+                  collapsed && 'h-9 justify-center px-0 py-0',
+                )}
+                aria-label={authUser ? `账号：${authUser.nickname}` : '登录或注册账号'}
+              >
+                {authUser ? (
+                  <span className="from-primary flex size-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br to-cyan-500 text-xs font-bold text-white">
+                    {authUser.nickname.slice(0, 1).toUpperCase()}
+                  </span>
+                ) : (
+                  <UserCircle2 className="text-muted-foreground size-4 shrink-0" />
+                )}
+                {!collapsed && (
+                  <span className="min-w-0 flex-1">
+                    {authUser ? (
+                      <>
+                        <span className="flex items-center gap-1.5">
+                          <span className="truncate text-xs font-semibold leading-tight">
+                            {authUser.nickname}
+                          </span>
+                          {authUser.role === 'admin' && (
+                            <span className="bg-primary/15 text-primary inline-flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-medium leading-none">
+                              <Shield className="size-2.5" />
+                              管理员
+                            </span>
+                          )}
+                        </span>
+                        <span className="text-muted-foreground mt-0.5 block truncate text-[11px] leading-tight">
+                          {authUser.email}
+                        </span>
+                      </>
+                    ) : (
+                      <span className="text-foreground/90 block text-xs font-medium">登录 / 邮箱注册</span>
+                    )}
+                  </span>
+                )}
+              </button>
+            )
+            return collapsed ? (
+              <Tooltip
+                content={
+                  authUser
+                    ? `${authUser.nickname}${authUser.role === 'admin' ? ' [管理员]' : ''} (${authUser.email})`
+                    : '登录 / 邮箱注册'
+                }
+                side="right"
+              >
+                {btn}
+              </Tooltip>
+            ) : (
+              btn
+            )
+          })()}
         {/* 亮/暗/系统主题切换：展开时为三态分段条，收起时为单图标循环按钮 */}
         <ThemeToggle
           variant={collapsed ? 'icon' : 'segmented'}

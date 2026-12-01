@@ -34,7 +34,7 @@ pnpm build
 cd server && node index.mjs
 ```
 
-> 支持 `PORT`、`HOST`、`DIST_DIR`、`ENABLE_COMPRESSION` 环境变量，详细说明见 [server/README.md](./server/README.md)。
+> 支持 `PORT`、`HOST`、`DIST_DIR`、`ENABLE_COMPRESSION` 环境变量，并内置基于原生 `node:sqlite` 的**邮箱注册/登录与统一邮件通知引擎**（支持 Resend / QQ 域名邮箱 SMTP / Console 调试），详细配置见 [server/README.md](./server/README.md)。
 
 ---
 

@@ -75,8 +75,33 @@ export function loadServerConfig() {
   const ttsFile = fileConfig.tts && typeof fileConfig.tts === 'object' ? fileConfig.tts : {}
   const streamFile =
     fileConfig.stream && typeof fileConfig.stream === 'object' ? fileConfig.stream : {}
+  const dbFile = fileConfig.db && typeof fileConfig.db === 'object' ? fileConfig.db : {}
+  const authFile = fileConfig.auth && typeof fileConfig.auth === 'object' ? fileConfig.auth : {}
+  const mailFile = fileConfig.mail && typeof fileConfig.mail === 'object' ? fileConfig.mail : {}
+  const resendFile =
+    mailFile.resend && typeof mailFile.resend === 'object' ? mailFile.resend : {}
+  const smtpFile = mailFile.smtp && typeof mailFile.smtp === 'object' ? mailFile.smtp : {}
   const logFile =
     fileConfig.logging && typeof fileConfig.logging === 'object' ? fileConfig.logging : {}
+
+  const rawDbPath = parseStr(process.env.DB_PATH, dbFile.path, '')
+  const dbPath = rawDbPath
+    ? path.resolve(SERVER_ROOT, rawDbPath)
+    : path.join(SERVER_ROOT, 'data', 'litebox.db')
+
+  const rawAdminEmails = process.env.AUTH_ADMIN_EMAILS
+    ? process.env.AUTH_ADMIN_EMAILS.split(',')
+    : Array.isArray(authFile.adminEmails)
+      ? authFile.adminEmails
+      : []
+  const adminEmails = rawAdminEmails
+    .map((e) => String(e || '').trim().toLowerCase())
+    .filter(Boolean)
+
+  const mailProviderRaw = parseStr(process.env.MAIL_PROVIDER, mailFile.provider, 'console').toLowerCase()
+  const mailProvider = ['resend', 'smtp', 'console'].includes(mailProviderRaw)
+    ? mailProviderRaw
+    : 'console'
 
   const rawLogDir = parseStr(process.env.LOG_DIR, logFile.dir, '')
   const logDir = rawLogDir ? path.resolve(SERVER_ROOT, rawLogDir) : path.join(SERVER_ROOT, 'logs')
@@ -162,6 +187,34 @@ export function loadServerConfig() {
         1,
         Math.min(64, parseNum(process.env.STREAM_MAX_CONCURRENT, streamFile.maxConcurrent, 16)),
       ),
+    },
+    db: {
+      path: dbPath,
+    },
+    auth: {
+      enabled: parseBool(process.env.ENABLE_AUTH, authFile.enabled, true),
+      allowRegister: parseBool(process.env.AUTH_ALLOW_REGISTER, authFile.allowRegister, true),
+      sessionDays: Math.max(1, Math.min(365, parseNum(process.env.AUTH_SESSION_DAYS, authFile.sessionDays, 30))),
+      codeTtlMinutes: Math.max(2, Math.min(60, parseNum(process.env.AUTH_CODE_TTL_MINUTES, authFile.codeTtlMinutes, 10))),
+      adminEmails,
+      // 仅当 adminEmails 为空时，首位注册账号自动成为管理员，方便开箱体验
+      firstUserIsAdmin: parseBool(process.env.AUTH_FIRST_USER_ADMIN, authFile.firstUserIsAdmin, true),
+    },
+    mail: {
+      provider: mailProvider,
+      fromName: parseStr(process.env.MAIL_FROM_NAME, mailFile.fromName, '轻匣 LiteBox') || '轻匣 LiteBox',
+      fromEmail: parseStr(process.env.MAIL_FROM_EMAIL, mailFile.fromEmail, ''),
+      dailyIpLimit: Math.max(1, Math.min(500, parseNum(process.env.MAIL_DAILY_IP_LIMIT, mailFile.dailyIpLimit, 20))),
+      resend: {
+        apiKey: parseStr(process.env.RESEND_API_KEY, resendFile.apiKey, ''),
+      },
+      smtp: {
+        host: parseStr(process.env.SMTP_HOST, smtpFile.host, ''),
+        port: parseNum(process.env.SMTP_PORT, smtpFile.port, 465),
+        secure: parseBool(process.env.SMTP_SECURE, smtpFile.secure, true),
+        user: parseStr(process.env.SMTP_USER, smtpFile.user, ''),
+        pass: parseStr(process.env.SMTP_PASS, smtpFile.pass, ''),
+      },
     },
     logging: {
       enabled: parseBool(process.env.LOG_ENABLED, logFile.enabled, true),

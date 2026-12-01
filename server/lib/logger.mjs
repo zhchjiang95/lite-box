@@ -94,6 +94,21 @@ export function sanitizeRequestTarget(rawUrl) {
 
 /** 将请求归类为易读的中文功能名与标准化接口 Key */
 export function classifyFeature(method, pathname, parsedUrl) {
+  // 0. 账号认证与邮件发信
+  if (pathname.startsWith('/api/auth/')) {
+    if (pathname === '/api/auth/send-code') return { feature: '账号认证 · 发送验证码', endpoint: 'POST /api/auth/send-code', isPollNoise: false }
+    if (pathname === '/api/auth/register') return { feature: '账号认证 · 邮箱注册', endpoint: 'POST /api/auth/register', isPollNoise: false }
+    if (pathname === '/api/auth/login') return { feature: '账号认证 · 账号登录', endpoint: 'POST /api/auth/login', isPollNoise: false }
+    if (pathname === '/api/auth/reset-password') return { feature: '账号认证 · 重置密码', endpoint: 'POST /api/auth/reset-password', isPollNoise: false }
+    if (pathname === '/api/auth/logout') return { feature: '账号认证 · 退出登录', endpoint: 'POST /api/auth/logout', isPollNoise: false }
+    if (pathname === '/api/auth/profile') return { feature: '账号认证 · 资料更新', endpoint: 'PATCH /api/auth/profile', isPollNoise: false }
+    if (pathname === '/api/auth/test-email') return { feature: '账号认证 · 测试发信', endpoint: 'POST /api/auth/test-email', isPollNoise: false }
+    if (pathname === '/api/auth/status' || pathname === '/api/auth/me') {
+      return { feature: '账号认证 · 会话检测', endpoint: `GET ${pathname}`, isPollNoise: true }
+    }
+    return { feature: '账号认证 · 其他接口', endpoint: `${method} /api/auth/*`, isPollNoise: false }
+  }
+
   // 1. 磁力流媒体
   if (pathname.startsWith('/api/magnet/')) {
     if (pathname === '/api/magnet/status') return { feature: '磁力播放 · 状态检测', endpoint: 'GET /api/magnet/status', isPollNoise: false }
@@ -140,9 +155,15 @@ export function classifyFeature(method, pathname, parsedUrl) {
     return { feature: '竞彩赛果 · 数据查询', endpoint: 'GET /api/sporttery/results', isPollNoise: false }
   }
 
-  // 5. 运维统计
+  // 5. 运维统计与管理后台
   if (pathname.startsWith('/api/admin/logs')) {
-    return { feature: '系统运维 · 日志统计', endpoint: `${method} ${pathname}`, isPollNoise: false }
+    return { feature: '系统运维 · 日志统计', endpoint: `${method} ${pathname}`, isPollNoise: method === 'GET' }
+  }
+  if (pathname.startsWith('/api/admin/alerts')) {
+    return { feature: '管理后台 · 平台预警', endpoint: `${method} ${pathname}`, isPollNoise: method === 'GET' }
+  }
+  if (pathname.startsWith('/api/admin/')) {
+    return { feature: '管理后台 · 运维操作', endpoint: `${method} ${pathname}`, isPollNoise: method === 'GET' }
   }
 
   // 6. 局域网 WebSocket 信令
@@ -205,7 +226,7 @@ function simplifyUserAgent(ua) {
   return os ? `${browser}/${os}` : browser
 }
 
-/** 构造空白每日统计结构 */
+/** 构造空白每日统计结构（含按功能、按 IP、按登录用户三维聚合） */
 function createEmptyDayStats(dateStr) {
   return {
     date: dateStr,
@@ -213,6 +234,7 @@ function createEmptyDayStats(dateStr) {
     totalRequests: 0,
     byFeature: {},
     byIp: {},
+    byUser: {},
   }
 }
 
@@ -226,6 +248,8 @@ export function createAccessLogger(options) {
     logStaticAssets = false,
     statsToken = '',
     trustProxy = false,
+    resolveUser = null,
+    onEvent = null,
   } = options
 
   let currentDate = formatLocalDate()
@@ -251,6 +275,9 @@ export function createAccessLogger(options) {
       if (fs.existsSync(todayFile)) {
         const parsed = JSON.parse(fs.readFileSync(todayFile, 'utf8'))
         if (parsed && parsed.date === currentDate && parsed.byIp && parsed.byFeature) {
+          if (!parsed.byUser || typeof parsed.byUser !== 'object') {
+            parsed.byUser = {}
+          }
           dayStats = parsed
         }
       }
@@ -323,60 +350,20 @@ export function createAccessLogger(options) {
     return false
   }
 
-  /** 记录一条访问事件（HTTP 或 WebSocket） */
-  function recordEvent({ ip, method, rawUrl, pathname, parsedUrl, statusCode, durationMs, bytes, userAgent }) {
-    if (!enabled) return
+  /** 记录一条访问事件（HTTP 或 WebSocket，自动关联登录用户并联动预警引擎） */
+  function recordEvent({ ip, method, rawUrl, pathname, parsedUrl, statusCode, durationMs, bytes, userAgent, user }) {
     if (shouldSkip(pathname, statusCode)) return
 
     const now = new Date()
-    rotateIfNeeded(now)
     const timeStr = formatLocalDateTime(now)
     const { feature, endpoint, isPollNoise } = classifyFeature(method, pathname, parsedUrl)
     const safeUrl = sanitizeRequestTarget(rawUrl)
     const uaShort = simplifyUserAgent(userAgent)
 
-    // 1. 更新按 IP 与按功能聚合统计
-    dayStats.totalRequests += 1
-
-    if (!dayStats.byFeature[feature]) {
-      dayStats.byFeature[feature] = { count: 0, ips: [], lastAt: timeStr }
-    }
-    const featEntry = dayStats.byFeature[feature]
-    featEntry.count += 1
-    featEntry.lastAt = timeStr
-    if (!featEntry.ips.includes(ip) && featEntry.ips.length < 500) {
-      featEntry.ips.push(ip)
-    }
-
-    if (!dayStats.byIp[ip]) {
-      dayStats.byIp[ip] = {
-        totalCount: 0,
-        errorCount: 0,
-        authFailCount: 0,
-        firstSeen: timeStr,
-        lastSeen: timeStr,
-        lastUa: uaShort,
-        features: {},
-        endpoints: {},
-      }
-    }
-    const ipEntry = dayStats.byIp[ip]
-    ipEntry.totalCount += 1
-    ipEntry.lastSeen = timeStr
-    ipEntry.lastUa = uaShort
-    if (statusCode === 401 || statusCode === 403) ipEntry.authFailCount += 1
-    else if (statusCode >= 400) ipEntry.errorCount += 1
-
-    if (!ipEntry.features[feature]) {
-      ipEntry.features[feature] = { count: 0, lastAt: timeStr }
-    }
-    ipEntry.features[feature].count += 1
-    ipEntry.features[feature].lastAt = timeStr
-    ipEntry.endpoints[endpoint] = (ipEntry.endpoints[endpoint] || 0) + 1
-    dirty = true
-
-    // 2. 高频轮询（如磁力 2.5s 进度查询、ping）照常记入汇总次数，但默认不刷爆控制台与明细（除非出错）
-    if (isPollNoise && statusCode < 400) return
+    const userId = user?.id ? Number(user.id) : null
+    const userEmail = user?.email ? String(user.email) : ''
+    const userNickname = user?.nickname ? String(user.nickname) : ''
+    const userRole = user?.role ? String(user.role) : ''
 
     const entry = {
       time: timeStr,
@@ -388,7 +375,112 @@ export function createAccessLogger(options) {
       durationMs: Math.round(durationMs),
       bytes: bytes || 0,
       ua: uaShort,
+      userId,
+      userEmail,
+      userNickname,
+      userRole,
     }
+
+    // 无论文件日志是否开启，均将实时事件推送给平台预警引擎（静默捕获异常）
+    if (typeof onEvent === 'function' && method !== 'WS') {
+      try {
+        onEvent(entry)
+      } catch {
+        // 忽略预警回调异常
+      }
+    }
+
+    if (!enabled) return
+    rotateIfNeeded(now)
+
+    // 1. 更新按功能、按 IP 与按登录用户三维聚合统计
+    dayStats.totalRequests += 1
+    if (!dayStats.byUser) dayStats.byUser = {}
+
+    if (!dayStats.byFeature[feature]) {
+      dayStats.byFeature[feature] = { count: 0, ips: [], users: [], lastAt: timeStr }
+    }
+    const featEntry = dayStats.byFeature[feature]
+    if (!Array.isArray(featEntry.users)) featEntry.users = []
+    featEntry.count += 1
+    featEntry.lastAt = timeStr
+    if (!featEntry.ips.includes(ip) && featEntry.ips.length < 500) {
+      featEntry.ips.push(ip)
+    }
+    if (userEmail && !featEntry.users.includes(userEmail) && featEntry.users.length < 500) {
+      featEntry.users.push(userEmail)
+    }
+
+    if (!dayStats.byIp[ip]) {
+      dayStats.byIp[ip] = {
+        totalCount: 0,
+        errorCount: 0,
+        authFailCount: 0,
+        firstSeen: timeStr,
+        lastSeen: timeStr,
+        lastUa: uaShort,
+        users: [],
+        features: {},
+        endpoints: {},
+      }
+    }
+    const ipEntry = dayStats.byIp[ip]
+    if (!Array.isArray(ipEntry.users)) ipEntry.users = []
+    ipEntry.totalCount += 1
+    ipEntry.lastSeen = timeStr
+    ipEntry.lastUa = uaShort
+    if (userEmail && !ipEntry.users.includes(userEmail) && ipEntry.users.length < 50) {
+      ipEntry.users.push(userEmail)
+    }
+    if (statusCode === 401 || statusCode === 403) ipEntry.authFailCount += 1
+    else if (statusCode >= 400) ipEntry.errorCount += 1
+
+    if (!ipEntry.features[feature]) {
+      ipEntry.features[feature] = { count: 0, lastAt: timeStr }
+    }
+    ipEntry.features[feature].count += 1
+    ipEntry.features[feature].lastAt = timeStr
+    ipEntry.endpoints[endpoint] = (ipEntry.endpoints[endpoint] || 0) + 1
+
+    // 按用户聚合（已登录用户按 email 聚合，未登录归入 __guest__）
+    const userKey = userEmail || '__guest__'
+    if (!dayStats.byUser[userKey]) {
+      dayStats.byUser[userKey] = {
+        userId,
+        email: userEmail,
+        nickname: userNickname || (userEmail ? userEmail.split('@')[0] : '未登录游客'),
+        role: userRole || (userEmail ? 'user' : 'guest'),
+        totalCount: 0,
+        errorCount: 0,
+        authFailCount: 0,
+        firstSeen: timeStr,
+        lastSeen: timeStr,
+        lastIp: ip,
+        ips: [],
+        features: {},
+      }
+    }
+    const userEntry = dayStats.byUser[userKey]
+    if (userNickname) userEntry.nickname = userNickname
+    if (userRole) userEntry.role = userRole
+    if (userId) userEntry.userId = userId
+    userEntry.totalCount += 1
+    userEntry.lastSeen = timeStr
+    userEntry.lastIp = ip
+    if (!userEntry.ips.includes(ip) && userEntry.ips.length < 100) {
+      userEntry.ips.push(ip)
+    }
+    if (statusCode === 401 || statusCode === 403) userEntry.authFailCount += 1
+    else if (statusCode >= 400) userEntry.errorCount += 1
+    if (!userEntry.features[feature]) {
+      userEntry.features[feature] = { count: 0, lastAt: timeStr }
+    }
+    userEntry.features[feature].count += 1
+    userEntry.features[feature].lastAt = timeStr
+    dirty = true
+
+    // 2. 高频轮询（如磁力 2.5s 进度查询、ping、会话检测）照常记入汇总次数，但默认不刷爆控制台与明细（除非出错）
+    if (isPollNoise && statusCode < 400) return
 
     recentRecords.unshift(entry)
     if (recentRecords.length > MAX_RECENT) recentRecords.length = MAX_RECENT
@@ -398,24 +490,38 @@ export function createAccessLogger(options) {
 
     if (consoleOutput) {
       const statusTag = statusCode >= 400 ? `!${statusCode}` : String(statusCode)
+      const whoTag = userEmail ? `${userNickname || userEmail}(${userEmail})` : '游客'
       console.log(
-        `[${timeStr}] ${ip} | ${feature} | ${method} ${safeUrl} -> ${statusTag} (${entry.durationMs}ms) [${uaShort}]`,
+        `[${timeStr}] ${ip} | ${whoTag} | ${feature} | ${method} ${safeUrl} -> ${statusTag} (${entry.durationMs}ms) [${uaShort}]`,
       )
     }
   }
 
-  /** 包装 HTTP 请求自动记录耗时与状态码 */
+  /** 安全解析当前请求的登录用户（永不抛出异常） */
+  function safeResolveUser(req) {
+    if (typeof resolveUser !== 'function') return null
+    try {
+      return resolveUser(req) || null
+    } catch {
+      return null
+    }
+  }
+
+  /** 包装 HTTP 请求自动记录耗时、状态码与登录用户 */
   function attachHttpRequest(req, res, pathname, parsedUrl) {
-    if (!enabled) return
+    if (!enabled && typeof onEvent !== 'function') return
     const startHr = process.hrtime.bigint()
     const ip = extractClientIp(req, trustProxy)
     const method = req.method || 'GET'
     const rawUrl = req.url || '/'
     const userAgent = req.headers['user-agent'] || ''
+    // 请求开始时捕获用户身份（确保退出登录 /api/auth/logout 也能准确记录是谁退出）
+    const initialUser = safeResolveUser(req)
 
     res.once('finish', () => {
       const durationMs = Number(process.hrtime.bigint() - startHr) / 1e6
       const contentLen = Number(res.getHeader('content-length')) || 0
+      const resolvedUser = initialUser || safeResolveUser(req)
       recordEvent({
         ip,
         method,
@@ -426,6 +532,7 @@ export function createAccessLogger(options) {
         durationMs,
         bytes: contentLen,
         userAgent,
+        user: resolvedUser,
       })
     })
   }
@@ -445,14 +552,18 @@ export function createAccessLogger(options) {
         durationMs: 0,
         bytes: 0,
         userAgent: req.headers['user-agent'] || '',
+        user: safeResolveUser(req),
       })
     } catch {
       // 忽略异常 URL
     }
   }
 
-  /** 校验查看统计接口权限（有口令验口令，无口令仅允许本机 127.0.0.1 访问防外网泄密） */
+  /** 校验查看日志接口权限（已登录管理员直接放行；兼容 X-Log-Token 口令或本机环回访问） */
   function verifyStatsAccess(req, parsedUrl) {
+    const authUser = safeResolveUser(req)
+    if (authUser && authUser.role === 'admin') return true
+
     const ip = extractClientIp(req, trustProxy)
     if (statsToken) {
       const candidate =
@@ -467,69 +578,160 @@ export function createAccessLogger(options) {
     return isLoopbackIp(ip)
   }
 
-  /** 处理运维日志统计查询接口 GET /api/admin/logs/summary */
+  /** 列出当前日志目录中已保存的所有日期清单（按日期倒序） */
+  function listAvailableDates() {
+    const set = new Set([currentDate])
+    try {
+      for (const name of fs.readdirSync(dir)) {
+        const m = name.match(/^(?:stats|access)-(\d{4}-\d{2}-\d{2})\.(?:json|jsonl)$/)
+        if (m?.[1]) set.add(m[1])
+      }
+    } catch {
+      // 忽略目录未创建
+    }
+    return [...set].sort().reverse()
+  }
+
+  /** 处理运维日志统计与明细查询接口 GET /api/admin/logs/summary & /api/admin/logs/entries */
   function handleAdminRoutes(req, res, pathname, parsedUrl) {
-    if (pathname !== '/api/admin/logs/summary' || req.method !== 'GET') return false
+    if (!pathname.startsWith('/api/admin/logs/')) return false
+    if (req.method !== 'GET') return false
 
     if (!verifyStatsAccess(req, parsedUrl)) {
       sendJson(req, res, 401, {
         code: 401,
-        message: statsToken
-          ? '需要运维口令（X-Log-Token 或 ?token=）'
-          : '未配置统计口令时，仅允许本机 127.0.0.1 查看访问日志统计',
+        message: '需要管理员账号登录权限（或提供运维口令 X-Log-Token）',
       })
       return true
     }
 
-    const reqDate = (parsedUrl.searchParams.get('date') || currentDate).trim()
-    const recentLimit = Math.min(200, Math.max(0, Number(parsedUrl.searchParams.get('recent')) || 30))
+    // 1. 按天聚合汇总接口
+    if (pathname === '/api/admin/logs/summary') {
+      const reqDate = (parsedUrl.searchParams.get('date') || currentDate).trim()
+      const recentLimit = Math.min(200, Math.max(0, Number(parsedUrl.searchParams.get('recent')) || 30))
 
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(reqDate)) {
-      sendJson(req, res, 400, { code: 400, message: 'date 参数格式必须为 YYYY-MM-DD' })
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(reqDate)) {
+        sendJson(req, res, 400, { code: 400, message: 'date 参数格式必须为 YYYY-MM-DD' })
+        return true
+      }
+
+      let statsData = null
+      if (reqDate === currentDate) {
+        const byUser = dayStats.byUser || {}
+        const loggedInUsers = Object.keys(byUser).filter((k) => k !== '__guest__').length
+        statsData = {
+          ...dayStats,
+          byUser,
+          uniqueIps: Object.keys(dayStats.byIp).length,
+          uniqueUsers: loggedInUsers,
+        }
+      } else {
+        const target = getStatsPath(reqDate)
+        if (fs.existsSync(target)) {
+          try {
+            const parsed = JSON.parse(fs.readFileSync(target, 'utf8'))
+            const byUser = parsed.byUser || {}
+            const loggedInUsers = Object.keys(byUser).filter((k) => k !== '__guest__').length
+            statsData = {
+              ...parsed,
+              byUser,
+              uniqueIps: Object.keys(parsed.byIp || {}).length,
+              uniqueUsers: loggedInUsers,
+            }
+          } catch {
+            statsData = null
+          }
+        }
+      }
+
+      sendJson(req, res, 200, {
+        enabled,
+        logDir: dir,
+        retentionDays,
+        date: reqDate,
+        availableDates: listAvailableDates(),
+        stats: statsData,
+        recent: reqDate === currentDate ? recentRecords.slice(0, recentLimit) : [],
+      })
       return true
     }
 
-    let statsData = null
-    if (reqDate === currentDate) {
-      statsData = {
-        ...dayStats,
-        uniqueIps: Object.keys(dayStats.byIp).length,
+    // 2. 分页与多维筛选日志明细接口 GET /api/admin/logs/entries
+    if (pathname === '/api/admin/logs/entries') {
+      const reqDate = (parsedUrl.searchParams.get('date') || currentDate).trim()
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(reqDate)) {
+        sendJson(req, res, 400, { code: 400, message: 'date 参数格式必须为 YYYY-MM-DD' })
+        return true
       }
-    } else {
-      const target = getStatsPath(reqDate)
-      if (fs.existsSync(target)) {
+
+      const userFilter = String(parsedUrl.searchParams.get('user') || 'all').trim().toLowerCase()
+      const statusFilter = String(parsedUrl.searchParams.get('status') || 'all').trim().toLowerCase()
+      const q = String(parsedUrl.searchParams.get('q') || '').trim().toLowerCase()
+      const page = Math.max(1, Number(parsedUrl.searchParams.get('page')) || 1)
+      const pageSize = Math.max(10, Math.min(200, Number(parsedUrl.searchParams.get('pageSize')) || 50))
+
+      const filePath = getJsonlPath(reqDate)
+      let allEntries = []
+      if (fs.existsSync(filePath)) {
         try {
-          const parsed = JSON.parse(fs.readFileSync(target, 'utf8'))
-          statsData = { ...parsed, uniqueIps: Object.keys(parsed.byIp || {}).length }
+          const lines = fs.readFileSync(filePath, 'utf8').split('\n')
+          // 倒序读取（最新记录在前）
+          for (let i = lines.length - 1; i >= 0; i--) {
+            const raw = lines[i].trim()
+            if (!raw) continue
+            try {
+              allEntries.push(JSON.parse(raw))
+            } catch {
+              // 忽略损坏单行
+            }
+          }
         } catch {
-          statsData = null
+          allEntries = []
         }
+      } else if (reqDate === currentDate) {
+        allEntries = [...recentRecords]
       }
+
+      // 过滤条件
+      const filtered = allEntries.filter((e) => {
+        const email = String(e.userEmail || '').toLowerCase()
+        const nick = String(e.userNickname || '').toLowerCase()
+        const status = Number(e.status || 200)
+
+        if (userFilter === 'logged_in' && !email) return false
+        if (userFilter === 'guest' && email) return false
+        if (userFilter !== 'all' && userFilter !== 'logged_in' && userFilter !== 'guest') {
+          if (email !== userFilter) return false
+        }
+
+        if (statusFilter === '2xx' && status >= 400) return false
+        if (statusFilter === 'error' && status < 400) return false
+        if (statusFilter === 'auth' && status !== 401 && status !== 403 && status !== 429) return false
+        if (statusFilter === '5xx' && status < 500) return false
+
+        if (q) {
+          const hay = `${e.ip || ''} ${e.path || ''} ${e.feature || ''} ${email} ${nick} ${e.ua || ''} ${e.method || ''}`.toLowerCase()
+          if (!hay.includes(q)) return false
+        }
+        return true
+      })
+
+      const total = filtered.length
+      const start = (page - 1) * pageSize
+      const pageEntries = filtered.slice(start, start + pageSize)
+
+      sendJson(req, res, 200, {
+        ok: true,
+        date: reqDate,
+        total,
+        page,
+        pageSize,
+        entries: pageEntries,
+      })
+      return true
     }
 
-    // 列出当前日志目录中已保存的日期清单
-    let availableDates = []
-    try {
-      availableDates = fs
-        .readdirSync(dir)
-        .map((n) => n.match(/^stats-(\d{4}-\d{2}-\d{2})\.json$/)?.[1])
-        .filter(Boolean)
-        .sort()
-        .reverse()
-    } catch {
-      availableDates = []
-    }
-
-    sendJson(req, res, 200, {
-      enabled,
-      logDir: dir,
-      retentionDays,
-      date: reqDate,
-      availableDates,
-      stats: statsData,
-      recent: reqDate === currentDate ? recentRecords.slice(0, recentLimit) : [],
-    })
-    return true
+    return false
   }
 
   initSync()
