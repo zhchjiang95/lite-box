@@ -7,4 +7,5 @@ dev-dist
 server/config.json
 server/logs
 server/data
+server/certs
 

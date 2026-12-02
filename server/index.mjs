@@ -18,7 +18,9 @@
  * - signaling.mjs       /ws/lan 局域网发现、WebRTC 信令与极端网络中转兜底
  */
 
+import fs from 'node:fs'
 import http from 'node:http'
+import https from 'node:https'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createAlertMonitor } from './lib/alerts.mjs'
@@ -79,10 +81,12 @@ if (!staticHandler.hasDist) {
 }
 
 let signalingHandle = null
+let httpRedirectServer = null
 
-const server = http.createServer(async (req, res) => {
+const requestHandler = async (req, res) => {
   try {
-    const parsedUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`)
+    const reqProto = req.socket?.encrypted ? 'https' : 'http'
+    const parsedUrl = new URL(req.url || '/', `${reqProto}://${req.headers.host || 'localhost'}`)
     const pathname = parsedUrl.pathname
 
     // 挂载访问日志与按 IP/功能维度聚合统计
@@ -93,6 +97,7 @@ const server = http.createServer(async (req, res) => {
       sendJson(req, res, 200, {
         ok: true,
         service: 'litebox-server',
+        https: Boolean(serverConfig.ssl.enabled),
         distReady: staticHandler.hasDist,
         compression: ENABLE_COMPRESSION ? 'br+gzip' : 'disabled',
         cache: sharedCache.getStats(),
@@ -135,7 +140,41 @@ const server = http.createServer(async (req, res) => {
       res.end()
     }
   }
-})
+}
+
+/** 按配置构建 HTTP 或原生 HTTPS 服务 */
+function createMainServer() {
+  if (!serverConfig.ssl.enabled) {
+    return http.createServer(requestHandler)
+  }
+
+  const { keyPath, certPath, caPath } = serverConfig.ssl
+  if (!keyPath || !certPath) {
+    console.error('❌ 已启用 ssl.enabled=true，但未配置 ssl.keyPath 或 ssl.certPath！')
+    console.error('   请在 server/config.json 中填写私钥 (.key) 与证书链 (.crt/.pem) 路径。')
+    process.exit(1)
+  }
+
+  try {
+    const tlsOptions = {
+      key: fs.readFileSync(keyPath),
+      cert: fs.readFileSync(certPath),
+    }
+    if (caPath) {
+      tlsOptions.ca = fs.readFileSync(caPath)
+    }
+    return https.createServer(tlsOptions, requestHandler)
+  } catch (err) {
+    console.error('❌ 加载 SSL 证书文件失败，请检查文件路径与读取权限：')
+    console.error(`   keyPath:  ${keyPath}`)
+    console.error(`   certPath: ${certPath}`)
+    if (caPath) console.error(`   caPath:   ${caPath}`)
+    console.error(`   错误详情: ${err instanceof Error ? err.message : String(err)}`)
+    process.exit(1)
+  }
+}
+
+const server = createMainServer()
 
 signalingHandle = attachLanSignaling(server)
 // 记录 WebSocket 局域网信令接入（快传/投屏/共享剪贴板）
@@ -145,6 +184,9 @@ server.on('upgrade', (req) => {
 
 server.listen(PORT, HOST, () => {
   const displayHost = HOST === '0.0.0.0' ? 'localhost' : HOST
+  const isHttps = Boolean(serverConfig.ssl.enabled)
+  const httpProto = isHttps ? 'https' : 'http'
+  const wsProto = isHttps ? 'wss' : 'ws'
   const dbSum = getDbSummary()
   const authSum = getAuthSummary()
   const mailSum = getMailStatus()
@@ -154,20 +196,34 @@ server.listen(PORT, HOST, () => {
   const mailDesc = mailSum.configured
     ? `${mailSum.provider.toUpperCase()}${mailSum.fromEmail ? ` (${mailSum.fromEmail})` : ''}`
     : `${mailSum.provider.toUpperCase()}（未完善配置）`
+
+  // 可选：启动 HTTP -> HTTPS 301 自动跳转监听
+  if (isHttps && serverConfig.ssl.httpRedirectPort > 0 && serverConfig.ssl.httpRedirectPort !== PORT) {
+    const redirectPort = serverConfig.ssl.httpRedirectPort
+    httpRedirectServer = http.createServer((req, res) => {
+      const hostHeader = String(req.headers.host || displayHost).replace(/:\d+$/, '')
+      const targetPortSuffix = PORT === 443 ? '' : `:${PORT}`
+      const location = `https://${hostHeader}${targetPortSuffix}${req.url || '/'}`
+      res.writeHead(301, { Location: location })
+      res.end()
+    })
+    httpRedirectServer.listen(redirectPort, HOST)
+  }
+
   console.log(`
   🚀 轻匣（LiteBox）独立后端与静态服务已启动
   ➜  配置文件:   ${serverConfig.configLoaded ? `已加载 ${serverConfig.configPath}` : `未检测到 config.json（可复制 config.example.json 进行配置）`}
-  ➜  本地访问:   http://${displayHost}:${PORT}
-  ➜  无线信令:   ws://${displayHost}:${PORT}/ws/lan
+  ➜  本地访问:   ${httpProto}://${displayHost}:${PORT}${isHttps ? '（已启用原生 HTTPS/TLS）' : ''}${httpRedirectServer ? ` | HTTP :${serverConfig.ssl.httpRedirectPort} 自动跳转 HTTPS` : ''}
+  ➜  无线信令:   ${wsProto}://${displayHost}:${PORT}/ws/lan
   ➜  账号系统:   ${authSum.ready ? `已就绪（用户 ${dbSum.usersCount} | 注册: ${authSum.allowRegister ? '开放' : '关闭'} | 发信: ${mailDesc}）` : authSum.enabled ? `SQLite 未就绪（${dbSum.error}）` : '已禁用'}
   ➜  数据文件:   ${dbSum.ready ? dbSum.path : '未启用'}
-  ➜  网速测试:   http://${displayHost}:${PORT}/api/speedtest/ping
-  ➜  赛果接口:   http://${displayHost}:${PORT}/api/sporttery/results
-  ➜  磁力流媒:   http://${displayHost}:${PORT}/api/magnet/status（${magnetSum.enabled ? (magnetSum.requiresAuth ? '口令已保护' : '未设口令') : '已禁用'} | 缓存: ${magnetSum.cacheDir}）
-  ➜  语音配音:   http://${displayHost}:${PORT}/api/tts/status（Edge Neural TTS · 纯内存零落盘）
-  ➜  直播代理:   http://${displayHost}:${PORT}/api/stream/status（${streamSum.enabled ? (streamSum.requiresAuth ? '口令已保护' : '未设口令') : '已禁用'} | 并发上限 ${streamSum.maxConcurrent}）
+  ➜  网速测试:   ${httpProto}://${displayHost}:${PORT}/api/speedtest/ping
+  ➜  赛果接口:   ${httpProto}://${displayHost}:${PORT}/api/sporttery/results
+  ➜  磁力流媒:   ${httpProto}://${displayHost}:${PORT}/api/magnet/status（${magnetSum.enabled ? (magnetSum.requiresAuth ? '口令已保护' : '未设口令') : '已禁用'} | 缓存: ${magnetSum.cacheDir}）
+  ➜  语音配音:   ${httpProto}://${displayHost}:${PORT}/api/tts/status（Edge Neural TTS · 纯内存零落盘）
+  ➜  直播代理:   ${httpProto}://${displayHost}:${PORT}/api/stream/status（${streamSum.enabled ? (streamSum.requiresAuth ? '口令已保护' : '未设口令') : '已禁用'} | 并发上限 ${streamSum.maxConcurrent}）
   ➜  访问日志:   ${logSum.enabled ? `${logSum.dir}（保留 ${logSum.retentionDays} 天 | 统计接口: /api/admin/logs/summary）` : '已关闭'}
-  ➜  健康检查:   http://${displayHost}:${PORT}/healthz
+  ➜  健康检查:   ${httpProto}://${displayHost}:${PORT}/healthz
   ➜  静态目录:   ${staticHandler.distDir}${staticHandler.hasDist ? '' : '（未构建，仅 API 与信令可用）'}
   ➜  内容压缩:   ${ENABLE_COMPRESSION ? '已启用 Brotli (优先) + Gzip + 内存热缓存' : '已关闭（由前置代理接管）'}
 `)
@@ -183,6 +239,7 @@ const shutdown = async (signal) => {
   signalingHandle?.close()
   accessLogger.close()
   closeDatabase()
+  httpRedirectServer?.close()
   await closeMagnetService().catch(() => {})
   server.close(() => {
     console.log('服务已安全退出。')

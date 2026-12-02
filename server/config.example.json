@@ -4,6 +4,13 @@
   "distDir": "",
   "enableCompression": true,
   "trustProxy": false,
+  "ssl": {
+    "enabled": false,
+    "keyPath": "./certs/fiume.cn.key",
+    "certPath": "./certs/fiume.cn_bundle.crt",
+    "caPath": "",
+    "httpRedirectPort": 0
+  },
   "adminToken": "请替换为你自己的高强度主口令",
   "magnet": {
     "enabled": true,

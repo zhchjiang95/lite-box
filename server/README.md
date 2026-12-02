@@ -45,6 +45,11 @@ copy config.example.json config.json   # macOS / Linux 请使用 cp
 | `distDir` | `DIST_DIR` | 自动探测（`./public` → `../dist`） | 显式指定前端静态产物目录 |
 | `enableCompression` | `ENABLE_COMPRESSION` | `true` | 是否开启 Brotli + Gzip 压缩；若前置 Nginx / Cloudflare 已统一压缩可设为 `false` |
 | `trustProxy` | `TRUST_PROXY` | `false` | 是否信任反代头 `X-Forwarded-For`；直接端口转发保持 `false` 防伪造 IP 绕过限次，前置 Nginx/Caddy 时设为 `true` |
+| `ssl.enabled` | `SSL_ENABLED` | `false` | 是否直接由轻匣后端原生启用 HTTPS/TLS（无需 Nginx，自动同步支持 `wss://` 局域网信令与 `Secure` Cookie） |
+| `ssl.keyPath` | `SSL_KEY_PATH` | 空 | SSL 私钥文件路径（如 `./certs/fiume.cn.key`；推荐下载腾讯云 **Nginx 格式**证书包） |
+| `ssl.certPath` | `SSL_CERT_PATH` | 空 | SSL 完整证书链文件路径（如 `./certs/fiume.cn_bundle.crt` 或 `.pem`） |
+| `ssl.caPath` | `SSL_CA_PATH` | 空 | 可选，仅当证书文件未包含中间证书链时单独指定 CA 链路径 |
+| `ssl.httpRedirectPort` | `SSL_HTTP_REDIRECT_PORT` | `0` | 可选，额外监听的 HTTP 跳转端口（如 `80` 或 `3080`），访问时自动 301 跳转至 HTTPS；`0` 表示关闭 |
 | `adminToken` | `ADMIN_TOKEN` | 空 | 通用站主主口令（未单独配置 `magnet.token` / `tts.token` / `logging.statsToken` 时自动作为兜底口令） |
 | `magnet.enabled` | `ENABLE_MAGNET` | `true` | 是否启用 `/api/magnet/*` 磁力边下边播模块（未安装 `webtorrent` 时自动降级禁用，不影响其他零依赖能力） |
 | `magnet.token` | `MAGNET_TOKEN` | 兜底复用 `adminToken` | **严格私有门禁**：无口令直接 `401` 拒绝访问，外网端口转发强烈建议配置 |
@@ -115,6 +120,63 @@ server/
 │  ├─ tts.mjs             # /api/tts/* Edge 神经语音 MP3 合成、多角色拼接与同步 SRT 字幕（零落盘）
 │  └─ stream.mjs          # /api/stream/* 视频/直播流跨域与防盗链代理（自动重写 M3U8、SSRF 防护）
 └─ signaling.mjs          # /ws/lan 局域网设备发现、WebRTC 信令与极端网络中转兜底
+```
+
+## SSL / HTTPS 配置指南
+
+轻匣提供 **两种** HTTPS 配置方式，按需二选一即可：
+
+### 方式一：直接在轻匣后端原生开启 HTTPS（Win10 零 Nginx，推荐）
+
+1. 在腾讯云 / 阿里云 SSL 控制台下载 **Nginx 格式** 的证书包（包含完整证书链，避免手机端 Safari / Android 报证书不受信任），解压后取出 `.key` 和 `_bundle.crt`（或 `.pem`）两个文件；
+2. 放到 `server/certs/` 目录（该目录已加入 `.gitignore`，不会误提交私钥）；
+3. 在 `server/config.json` 中启用 `ssl`（Windows 路径请用正斜杠 `/`）：
+
+```json
+{
+  "port": 3000,
+  "host": "0.0.0.0",
+  "trustProxy": false,
+  "ssl": {
+    "enabled": true,
+    "keyPath": "./certs/fiume.cn.key",
+    "certPath": "./certs/fiume.cn_bundle.crt",
+    "caPath": "",
+    "httpRedirectPort": 0
+  }
+}
+```
+
+4. 重启 `node index.mjs`，访问 `https://你的域名:3000` 即可：
+   - 局域网 WebSocket 信令自动升级为 `wss://你的域名:3000/ws/lan`；
+   - 登录会话 Cookie 自动附加 `Secure` 属性；
+   - 屏幕录制、摄像头、剪贴板、PWA 安装等仅限 HTTPS 的浏览器能力全部解锁；
+   - 如果同时希望访问 HTTP 端口自动跳 HTTPS，可将 `httpRedirectPort` 设为对应端口（如 `80` 或 `3080`）。
+
+### 方式二：前置 Nginx 反向代理（若服务器已安装 Nginx）
+
+保持 `server/config.json` 中 `"ssl": { "enabled": false }`、`"trustProxy": true`、`"enableCompression": false`，在 Nginx 中配置代理并转发 `Upgrade`、`X-Forwarded-For` 与 `X-Forwarded-Proto`：
+
+```nginx
+server {
+    listen 443 ssl http2;
+    server_name tools.fiume.cn;
+
+    ssl_certificate     D:/certs/fiume.cn_bundle.crt;
+    ssl_certificate_key D:/certs/fiume.cn.key;
+
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_buffering off;
+    }
+}
 ```
 
 ## 账号系统、SQLite 持久化与邮件通知配置

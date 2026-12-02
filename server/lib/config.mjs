@@ -81,8 +81,14 @@ export function loadServerConfig() {
   const resendFile =
     mailFile.resend && typeof mailFile.resend === 'object' ? mailFile.resend : {}
   const smtpFile = mailFile.smtp && typeof mailFile.smtp === 'object' ? mailFile.smtp : {}
+  const sslFile = fileConfig.ssl && typeof fileConfig.ssl === 'object' ? fileConfig.ssl : {}
   const logFile =
     fileConfig.logging && typeof fileConfig.logging === 'object' ? fileConfig.logging : {}
+
+  const resolveRel = (raw) => (raw ? path.resolve(SERVER_ROOT, raw) : '')
+  const rawSslKey = parseStr(process.env.SSL_KEY_PATH, sslFile.keyPath, '')
+  const rawSslCert = parseStr(process.env.SSL_CERT_PATH, sslFile.certPath, '')
+  const rawSslCa = parseStr(process.env.SSL_CA_PATH, sslFile.caPath, '')
 
   const rawDbPath = parseStr(process.env.DB_PATH, dbFile.path, '')
   const dbPath = rawDbPath
@@ -136,6 +142,17 @@ export function loadServerConfig() {
     ),
     // 直接端口转发保持 false 防止伪造 X-Forwarded-For 绕过按 IP 限次；前置 Nginx/Caddy 反代时再设为 true
     trustProxy: parseBool(process.env.TRUST_PROXY, fileConfig.trustProxy, false),
+    ssl: {
+      enabled: parseBool(process.env.SSL_ENABLED, sslFile.enabled, false),
+      keyPath: resolveRel(rawSslKey),
+      certPath: resolveRel(rawSslCert),
+      caPath: resolveRel(rawSslCa),
+      // 可选：额外监听一个 HTTP 端口自动 301 跳转至 HTTPS（0 表示不开启）
+      httpRedirectPort: Math.max(
+        0,
+        Math.min(65535, parseNum(process.env.SSL_HTTP_REDIRECT_PORT, sslFile.httpRedirectPort, 0)),
+      ),
+    },
     adminToken,
     magnet: {
       enabled: parseBool(process.env.ENABLE_MAGNET, magnetFile.enabled, true),
