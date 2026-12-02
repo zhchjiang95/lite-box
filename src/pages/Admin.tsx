@@ -118,6 +118,15 @@ function formatRelative(ts: number | null | undefined): string {
 
 /** 将发信日志 kind 翻译为可读中文徽章 */
 function formatLogKind(kind: string): { label: string; cls: string } {
+  if (kind.startsWith('countdown:test:')) {
+    return { label: '倒数日测试', cls: 'bg-teal-500/15 text-teal-600 dark:text-teal-400' }
+  }
+  if (kind.startsWith('countdown:')) {
+    return { label: '倒数日提醒', cls: 'bg-violet-500/15 text-violet-600 dark:text-violet-400' }
+  }
+  if (kind.startsWith('admin:countdown:')) {
+    return { label: '倒数日抄送', cls: 'bg-sky-500/15 text-sky-600 dark:text-sky-400' }
+  }
   const map: Record<string, { label: string; cls: string }> = {
     'code:register': { label: '注册验证码', cls: 'bg-sky-500/12 text-sky-600 dark:text-sky-400' },
     'code:login': { label: '登录验证码', cls: 'bg-cyan-500/12 text-cyan-600 dark:text-cyan-400' },

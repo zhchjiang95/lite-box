@@ -26,6 +26,7 @@ import { fileURLToPath } from 'node:url'
 import { createAlertMonitor } from './lib/alerts.mjs'
 import { sharedCache } from './lib/cache.mjs'
 import { serverConfig } from './lib/config.mjs'
+import { createCountdownScheduler } from './lib/countdown-scheduler.mjs'
 import { closeDatabase, getDbSummary, initDatabase } from './lib/db.mjs'
 import { sendJson, sendText } from './lib/http.mjs'
 import { createAccessLogger } from './lib/logger.mjs'
@@ -33,6 +34,7 @@ import { getMailStatus } from './lib/mailer.mjs'
 import { createStaticHandler, resolveDistDir } from './lib/static.mjs'
 import { getAuthSummary, handleAuthRoutes, resolveAuthUser } from './routes/auth.mjs'
 import { handleAdminRoutes } from './routes/admin.mjs'
+import { handleCountdownRoutes } from './routes/countdowns.mjs'
 import { handleSpeedtestRoutes } from './routes/speedtest.mjs'
 import { handleSportteryRoutes } from './routes/sporttery.mjs'
 import {
@@ -62,6 +64,9 @@ if (serverConfig.auth.enabled) {
 
 // 启动平台安全与资源预警监控引擎（联动实时访问日志与系统资源巡检）
 const alertMonitor = createAlertMonitor()
+
+// 启动倒数日定时邮件调度器（每分钟扫描待提醒日程并幂等发送）
+const countdownScheduler = createCountdownScheduler()
 
 const accessLogger = createAccessLogger({
   enabled: serverConfig.logging.enabled,
@@ -118,6 +123,7 @@ const requestHandler = async (req, res) => {
     if (accessLogger.handleAdminRoutes(req, res, pathname, parsedUrl)) return
     if (await handleAuthRoutes(req, res, pathname)) return
     if (await handleAdminRoutes(req, res, pathname, parsedUrl, { alertMonitor })) return
+    if (await handleCountdownRoutes(req, res, pathname)) return
     if (handleSpeedtestRoutes(req, res, pathname, parsedUrl)) return
     if (await handleSportteryRoutes(req, res, pathname, parsedUrl)) return
     if (await handleMagnetRoutes(req, res, pathname, parsedUrl)) return
@@ -235,6 +241,7 @@ server.listen(PORT, HOST, () => {
 const shutdown = async (signal) => {
   console.log(`\n收到 ${signal} 信号，正在优雅关闭服务...`)
   alertMonitor.close()
+  countdownScheduler.close()
   sharedCache.close()
   signalingHandle?.close()
   accessLogger.close()

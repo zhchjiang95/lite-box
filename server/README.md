@@ -106,6 +106,7 @@ server/
 │  ├─ mailer.mjs          # 零依赖统一发信引擎（Resend HTTPS API + 原生 TLS/STARTTLS SMTP + Console 调试）
 │  ├─ notify.mjs          # 管理员通知偏好持久化与统一事件派发（新用户注册提醒 / 平台预警 / 倒数日抄送）
 │  ├─ alerts.mjs          # 平台安全与宿主机运行预警引擎（5xx 激增 / 单 IP 爆破与高频 / 内存与磁盘巡检 / 启动通知 + 冷却去重）
+│  ├─ countdown-scheduler.mjs # 倒数日后台定时邮件调度器（支持多日持续进度提醒、公历/农历循环与幂等去重）
 │  ├─ logger.mjs          # 按天轮转访问日志（关联登录用户 + 按用户/IP/功能三维聚合 + 多维分页筛选接口）
 │  ├─ quota.mjs           # 零数据库按自然天 + IP 配额持久化模块（quota-YYYY-MM-DD.json）
 │  ├─ http.mjs            # 公共安全头、sendJson/sendText 与并发池控制器
@@ -114,6 +115,7 @@ server/
 ├─ routes/
 │  ├─ auth.mjs            # /api/auth/* 邮箱验证码注册、登录、重置密码、资料更新与管理员测试发信
 │  ├─ admin.mjs           # /api/admin/* 管理员后台（用户列表与管理、通知开关配置、发信审计日志）
+│  ├─ countdowns.mjs      # /api/countdowns/* 倒数日与纪念日云端同步、批量导入与测试提醒邮件
 │  ├─ speedtest.mjs       # /api/speedtest/* 局域网与自建节点网速测试接口
 │  ├─ sporttery.mjs       # /api/sporttery/results（兼容 /api/matches/results）体彩赛果代理与缓存
 │  ├─ magnet.mjs          # /api/magnet/* 磁力/种子按需流媒体、ffmpeg 兼容转码与省磁盘缓存管理

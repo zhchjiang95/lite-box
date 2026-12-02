@@ -155,6 +155,17 @@ export function classifyFeature(method, pathname, parsedUrl) {
     return { feature: '竞彩赛果 · 数据查询', endpoint: 'GET /api/sporttery/results', isPollNoise: false }
   }
 
+  // 4.5 倒数日与纪念日云端提醒
+  if (pathname === '/api/countdowns' || pathname.startsWith('/api/countdowns/')) {
+    if (pathname === '/api/countdowns' && method === 'GET') {
+      return { feature: '倒数日 · 列表加载', endpoint: 'GET /api/countdowns', isPollNoise: true }
+    }
+    if (pathname.endsWith('/test')) {
+      return { feature: '倒数日 · 测试提醒', endpoint: 'POST /api/countdowns/:id/test', isPollNoise: false }
+    }
+    return { feature: '倒数日 · 云端管理', endpoint: `${method} /api/countdowns`, isPollNoise: false }
+  }
+
   // 5. 运维统计与管理后台
   if (pathname.startsWith('/api/admin/logs')) {
     return { feature: '系统运维 · 日志统计', endpoint: `${method} ${pathname}`, isPollNoise: method === 'GET' }
