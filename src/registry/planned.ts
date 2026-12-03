@@ -8,13 +8,11 @@ import {
   FileCode2,
   FileDown,
   Minimize2,
-  MessageSquareText,
 } from 'lucide-react'
 import type { PlannedTool } from './types'
 
 /** 规划中的工具（首页以“即将上线”展示，实现后从此处移除即可）。完整清单见 TODO.md */
 export const plannedTools: PlannedTool[] = [
-  { name: '局域网临时聊天室', category: 'lan', icon: MessageSquareText, description: '免登录同网即聊，关闭即焚不留痕' },
   { name: 'Markdown 转 Word', category: 'word', icon: FileDown, description: 'AI 生成的 Markdown 一键转规范 .docx' },
   { name: 'Word 转 Markdown', category: 'word', icon: FileCode2, description: '保留标题、表格与图片转为干净 MD' },
   { name: 'Word 文档瘦身压缩', category: 'word', icon: Minimize2, description: '无损排版，智能压缩内嵌大图减体积' },

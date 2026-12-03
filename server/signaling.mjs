@@ -242,10 +242,13 @@ export function attachLanSignaling(httpServer) {
   const rooms = new Map()
   /** roomKey -> Array<ClipItem>（仅存于活跃房间内存中，最后一台设备离开即彻底销毁，绝不落盘） */
   const roomClips = new Map()
+  /** roomKey -> Array<ChatMessage>（局域网临时聊天室纯内存缓存，最后一位成员离开即焚，绝不入库） */
+  const roomChats = new Map()
   /** 所有活跃连接，便于心跳巡检 */
   const allSessions = new Set()
 
   const MAX_CLIPS_PER_ROOM = 30
+  const MAX_CHATS_PER_ROOM = 100
   const MAX_CLIP_IMAGE_LEN = 1_600_000
 
   const getRoom = (key) => {
@@ -287,8 +290,9 @@ export function attachLanSignaling(httpServer) {
     room.delete(session.info.id)
     if (room.size === 0) {
       rooms.delete(session.roomKey)
-      // 房间最后一台设备断开时立刻清空内存中的临时剪贴板，做到真正的离开即焚
+      // 房间最后一台设备断开时立刻清空内存中的临时剪贴板与临时聊天记录，做到真正的离开即焚
       roomClips.delete(session.roomKey)
+      roomChats.delete(session.roomKey)
     } else {
       broadcastToRoom(session.roomKey, { type: 'peer-left', peerId: session.info.id })
     }
@@ -315,9 +319,10 @@ export function attachLanSignaling(httpServer) {
       type: 'welcome',
       self: session.info,
       pairCode: pairCode || null,
-      roomLabel: pairCode ? `配对房间 #${pairCode}` : '同局域网自动发现',
+      roomLabel: pairCode ? `私密房间 #${pairCode}` : '同局域网公共大厅',
       peers: existingPeers,
       clips: session.channel === 'clipboard' ? (roomClips.get(nextRoomKey) ?? []) : undefined,
+      messages: session.channel === 'chat' ? (roomChats.get(nextRoomKey) ?? []) : undefined,
     })
 
     broadcastToRoom(nextRoomKey, { type: 'peer-joined', peer: session.info }, session.info.id)
@@ -544,6 +549,126 @@ export function attachLanSignaling(httpServer) {
         }
       }
 
+      // 局域网临时聊天室频道：支持文字、代码块、图片直传、撤回、表情回应与正在输入（纯内存离开即焚）
+      if (session.channel === 'chat' && session.roomKey) {
+        if (msg.type === 'chat-send' && msg.message && typeof msg.message === 'object') {
+          const raw = msg.message
+          const kind = ['text', 'code', 'image'].includes(raw.kind) ? raw.kind : 'text'
+          const text = typeof raw.text === 'string' ? raw.text.slice(0, 60_000) : ''
+          const language =
+            kind === 'code' && typeof raw.language === 'string'
+              ? raw.language.replace(/[^a-z0-9_+-]/gi, '').slice(0, 24) || 'plaintext'
+              : undefined
+          const imageDataUrl =
+            kind === 'image' && typeof raw.imageDataUrl === 'string' && raw.imageDataUrl.startsWith('data:image/')
+              ? raw.imageDataUrl.slice(0, MAX_CLIP_IMAGE_LEN)
+              : undefined
+
+          if (kind === 'image' && !imageDataUrl) return
+          if (kind !== 'image' && !text.trim()) return
+
+          let replyTo
+          if (raw.replyTo && typeof raw.replyTo === 'object' && typeof raw.replyTo.id === 'string') {
+            replyTo = {
+              id: raw.replyTo.id.slice(0, 32),
+              fromName: String(raw.replyTo.fromName || '').slice(0, 24),
+              preview: String(raw.replyTo.preview || '').slice(0, 80),
+            }
+          }
+
+          const chatMsg = {
+            id: typeof raw.id === 'string' ? raw.id.slice(0, 32) : crypto.randomBytes(6).toString('hex'),
+            kind,
+            text: kind === 'image' ? (typeof raw.text === 'string' ? raw.text.slice(0, 120) : '') : text,
+            language,
+            imageDataUrl,
+            imageWidth: Number(raw.imageWidth) || undefined,
+            imageHeight: Number(raw.imageHeight) || undefined,
+            replyTo,
+            reactions: {},
+            fromId: session.info.id,
+            fromName: session.info.name,
+            fromColor: session.info.color,
+            deviceType: session.info.deviceType,
+            timestamp: Date.now(),
+          }
+
+          const list = roomChats.get(session.roomKey) ?? []
+          list.push(chatMsg)
+          if (list.length > MAX_CHATS_PER_ROOM) {
+            list.splice(0, list.length - MAX_CHATS_PER_ROOM)
+          }
+          roomChats.set(session.roomKey, list)
+          broadcastToRoom(session.roomKey, { type: 'chat-message', message: chatMsg })
+          return
+        }
+
+        if (msg.type === 'chat-typing') {
+          broadcastToRoom(
+            session.roomKey,
+            {
+              type: 'chat-typing',
+              peerId: session.info.id,
+              peerName: session.info.name,
+              typing: Boolean(msg.typing),
+            },
+            session.info.id,
+          )
+          return
+        }
+
+        if (msg.type === 'chat-react' && typeof msg.id === 'string' && typeof msg.emoji === 'string') {
+          const emoji = msg.emoji.trim().slice(0, 8)
+          if (!emoji) return
+          const list = roomChats.get(session.roomKey)
+          if (!list) return
+          const target = list.find((m) => m.id === msg.id)
+          if (!target) return
+          if (!target.reactions || typeof target.reactions !== 'object') {
+            target.reactions = {}
+          }
+          const voters = Array.isArray(target.reactions[emoji]) ? target.reactions[emoji] : []
+          const idx = voters.indexOf(session.info.id)
+          if (idx >= 0) {
+            voters.splice(idx, 1)
+          } else if (voters.length < 100) {
+            voters.push(session.info.id)
+          }
+          if (voters.length === 0) {
+            delete target.reactions[emoji]
+          } else {
+            target.reactions[emoji] = voters
+          }
+          broadcastToRoom(session.roomKey, {
+            type: 'chat-reacted',
+            id: target.id,
+            reactions: target.reactions,
+          })
+          return
+        }
+
+        if (msg.type === 'chat-recall' && typeof msg.id === 'string') {
+          const list = roomChats.get(session.roomKey)
+          if (!list) return
+          const target = list.find((m) => m.id === msg.id)
+          if (!target || target.fromId !== session.info.id) return
+          const next = list.filter((m) => m.id !== msg.id)
+          roomChats.set(session.roomKey, next)
+          broadcastToRoom(session.roomKey, {
+            type: 'chat-recalled',
+            id: msg.id,
+            byName: session.info.name,
+          })
+          return
+        }
+
+        if (msg.type === 'chat-clear') {
+          roomChats.set(session.roomKey, [])
+          broadcastToRoom(session.roomKey, { type: 'chat-cleared', byName: session.info.name })
+          return
+        }
+      }
+
       // 点对点定向转发（WebRTC SDP/ICE 信令、文本秒传、兜底中转控制指令）
       if (typeof msg.to === 'string' && session.roomKey) {
         const room = rooms.get(session.roomKey)
@@ -599,6 +724,7 @@ export function attachLanSignaling(httpServer) {
       allSessions.clear()
       rooms.clear()
       roomClips.clear()
+      roomChats.clear()
     },
   }
 }

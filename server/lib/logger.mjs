@@ -192,6 +192,8 @@ export function classifyFeature(method, pathname, parsedUrl) {
       transfer: '隔空快传',
       screen: '无线投屏',
       clipboard: '共享剪贴板',
+      chat: '临时聊天室',
+      call: '语音视频对讲',
     }
     return {
       feature: `局域网互联 · ${labelMap[ch] || ch}`,
