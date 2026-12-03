@@ -21,7 +21,9 @@
 import fs from 'node:fs'
 import http from 'node:http'
 import https from 'node:https'
+import net from 'node:net'
 import path from 'node:path'
+import { Duplex } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { createAlertMonitor } from './lib/alerts.mjs'
 import { sharedCache } from './lib/cache.mjs'
@@ -35,6 +37,7 @@ import { createStaticHandler, resolveDistDir } from './lib/static.mjs'
 import { getAuthSummary, handleAuthRoutes, resolveAuthUser } from './routes/auth.mjs'
 import { handleAdminRoutes } from './routes/admin.mjs'
 import { handleCountdownRoutes } from './routes/countdowns.mjs'
+import { handleApiTesterRoutes } from './routes/apitester.mjs'
 import { handleSpeedtestRoutes } from './routes/speedtest.mjs'
 import { handleSportteryRoutes } from './routes/sporttery.mjs'
 import {
@@ -124,6 +127,7 @@ const requestHandler = async (req, res) => {
     if (await handleAuthRoutes(req, res, pathname)) return
     if (await handleAdminRoutes(req, res, pathname, parsedUrl, { alertMonitor })) return
     if (await handleCountdownRoutes(req, res, pathname)) return
+    if (await handleApiTesterRoutes(req, res, pathname)) return
     if (handleSpeedtestRoutes(req, res, pathname, parsedUrl)) return
     if (await handleSportteryRoutes(req, res, pathname, parsedUrl)) return
     if (await handleMagnetRoutes(req, res, pathname, parsedUrl)) return
@@ -148,10 +152,155 @@ const requestHandler = async (req, res) => {
   }
 }
 
-/** 按配置构建 HTTP 或原生 HTTPS 服务 */
-function createMainServer() {
+/**
+ * 将已预读首包的 TCP Socket 包装为保留首包字节与客户端真实 IP 的 Duplex 流
+ * （Node.js tls.TLSSocket 遇到 net.Socket 会直接接管底层 _handle 导致 JS unshift 丢失，
+ *  通过 Duplex 桥接可无损把首包 TLS ClientHello 喂给 https.Server，同时完整保留 remoteAddress）
+ */
+function createPrefixedSocket(socket, firstChunk) {
+  let pendingFirst = firstChunk
+  let ended = false
+
+  const proxy = new Duplex({
+    read() {
+      if (pendingFirst) {
+        const chunk = pendingFirst
+        pendingFirst = null
+        if (!this.push(chunk)) return
+      }
+      socket.resume()
+    },
+    write(chunk, encoding, callback) {
+      if (socket.destroyed) {
+        callback()
+        return
+      }
+      socket.write(chunk, encoding, callback)
+    },
+    final(callback) {
+      if (!socket.destroyed) socket.end(callback)
+      else callback()
+    },
+    destroy(err, callback) {
+      if (!socket.destroyed) socket.destroy(err || undefined)
+      callback(err)
+    },
+  })
+
+  // 透传客户端真实 IP/端口及常用 Socket 控制方法，确保日志、限流与 WebSocket 行为完全一致
+  Object.defineProperties(proxy, {
+    remoteAddress: { get: () => socket.remoteAddress },
+    remoteFamily: { get: () => socket.remoteFamily },
+    remotePort: { get: () => socket.remotePort },
+    localAddress: { get: () => socket.localAddress },
+    localPort: { get: () => socket.localPort },
+  })
+  proxy.setTimeout = (...args) => {
+    socket.setTimeout(...args)
+    return proxy
+  }
+  proxy.setNoDelay = (...args) => {
+    socket.setNoDelay(...args)
+    return proxy
+  }
+  proxy.setKeepAlive = (...args) => {
+    socket.setKeepAlive(...args)
+    return proxy
+  }
+  proxy.ref = () => {
+    socket.ref()
+    return proxy
+  }
+  proxy.unref = () => {
+    socket.unref()
+    return proxy
+  }
+
+  socket.on('data', (chunk) => {
+    if (!proxy.push(chunk)) {
+      socket.pause()
+    }
+  })
+  socket.once('end', () => {
+    if (!ended) {
+      ended = true
+      proxy.push(null)
+    }
+  })
+  socket.once('close', () => {
+    if (!ended) {
+      ended = true
+      proxy.push(null)
+    }
+    if (!proxy.destroyed) proxy.destroy()
+  })
+  socket.on('error', (err) => {
+    proxy.destroy(err)
+  })
+
+  return proxy
+}
+
+/** 处理同端口误发的明文 HTTP 请求，直接返回 301 跳转至同域同端口 HTTPS */
+function handleSamePortHttpRedirect(socket, firstChunk) {
+  let raw = firstChunk.toString('latin1')
+
+  const tryRespond = () => {
+    const headerEnd = raw.indexOf('\r\n\r\n')
+    if (headerEnd === -1 && raw.length < 4096) return false
+
+    const lines = raw.slice(0, headerEnd === -1 ? raw.length : headerEnd).split('\r\n')
+    const reqLine = lines[0] || ''
+    const m = /^[A-Z]+\s+(\S+)\s+HTTP\/1\.[01]$/i.exec(reqLine)
+    if (!m) {
+      socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n')
+      return true
+    }
+
+    let reqTarget = m[1] || '/'
+    if (!reqTarget.startsWith('/')) reqTarget = '/'
+    reqTarget = reqTarget.replace(/[\r\n]/g, '')
+
+    let hostHeader = ''
+    for (let i = 1; i < lines.length; i++) {
+      if (lines[i].toLowerCase().startsWith('host:')) {
+        hostHeader = lines[i].slice(5).trim().replace(/[\r\n]/g, '')
+        break
+      }
+    }
+    if (!hostHeader) {
+      hostHeader = `${HOST === '0.0.0.0' ? 'localhost' : HOST}${PORT === 443 ? '' : `:${PORT}`}`
+    }
+
+    const location = `https://${hostHeader}${reqTarget}`
+    socket.end(
+      `HTTP/1.1 301 Moved Permanently\r\n` +
+        `Location: ${location}\r\n` +
+        `Content-Type: text/plain; charset=utf-8\r\n` +
+        `Content-Length: 0\r\n` +
+        `Connection: close\r\n\r\n`,
+    )
+    return true
+  }
+
+  if (tryRespond()) return
+
+  const onMore = (chunk) => {
+    raw += chunk.toString('latin1')
+    if (tryRespond()) {
+      socket.off('data', onMore)
+    }
+  }
+  socket.on('data', onMore)
+  socket.setTimeout(5000, () => socket.destroy())
+  socket.resume()
+}
+
+/** 按配置构建服务：未启用 SSL 时返回普通 HTTP；启用 SSL 时支持同端口自动识别 HTTP 并 301 跳转 HTTPS */
+function createMainServers() {
   if (!serverConfig.ssl.enabled) {
-    return http.createServer(requestHandler)
+    const httpSrv = http.createServer(requestHandler)
+    return { listenServer: httpSrv, appServer: httpSrv }
   }
 
   const { keyPath, certPath, caPath } = serverConfig.ssl
@@ -161,15 +310,15 @@ function createMainServer() {
     process.exit(1)
   }
 
+  let tlsOptions
   try {
-    const tlsOptions = {
+    tlsOptions = {
       key: fs.readFileSync(keyPath),
       cert: fs.readFileSync(certPath),
     }
     if (caPath) {
       tlsOptions.ca = fs.readFileSync(caPath)
     }
-    return https.createServer(tlsOptions, requestHandler)
   } catch (err) {
     console.error('❌ 加载 SSL 证书文件失败，请检查文件路径与读取权限：')
     console.error(`   keyPath:  ${keyPath}`)
@@ -178,13 +327,37 @@ function createMainServer() {
     console.error(`   错误详情: ${err instanceof Error ? err.message : String(err)}`)
     process.exit(1)
   }
+
+  const httpsSrv = https.createServer(tlsOptions, requestHandler)
+
+  // 通过探测首字节识别 TLS ClientHello (0x16) 与明文 HTTP，实现单端口同时兼容 HTTPS + HTTP 自动跳转
+  const tcpMuxServer = net.createServer((socket) => {
+    const onPeekError = () => socket.destroy()
+    socket.once('error', onPeekError)
+    socket.setTimeout(10000, () => socket.destroy())
+
+    socket.once('data', (chunk) => {
+      socket.setTimeout(0)
+      socket.off('error', onPeekError)
+      socket.pause()
+
+      if (chunk.length > 0 && chunk[0] === 0x16) {
+        const bridged = createPrefixedSocket(socket, chunk)
+        httpsSrv.emit('connection', bridged)
+      } else {
+        handleSamePortHttpRedirect(socket, chunk)
+      }
+    })
+  })
+
+  return { listenServer: tcpMuxServer, appServer: httpsSrv }
 }
 
-const server = createMainServer()
+const { listenServer: server, appServer } = createMainServers()
 
-signalingHandle = attachLanSignaling(server)
+signalingHandle = attachLanSignaling(appServer)
 // 记录 WebSocket 局域网信令接入（快传/投屏/共享剪贴板）
-server.on('upgrade', (req) => {
+appServer.on('upgrade', (req) => {
   accessLogger.logWsConnect(req)
 })
 
@@ -219,7 +392,7 @@ server.listen(PORT, HOST, () => {
   console.log(`
   🚀 轻匣（LiteBox）独立后端与静态服务已启动
   ➜  配置文件:   ${serverConfig.configLoaded ? `已加载 ${serverConfig.configPath}` : `未检测到 config.json（可复制 config.example.json 进行配置）`}
-  ➜  本地访问:   ${httpProto}://${displayHost}:${PORT}${isHttps ? '（已启用原生 HTTPS/TLS）' : ''}${httpRedirectServer ? ` | HTTP :${serverConfig.ssl.httpRedirectPort} 自动跳转 HTTPS` : ''}
+  ➜  本地访问:   ${httpProto}://${displayHost}:${PORT}${isHttps ? '（已启用原生 HTTPS/TLS · 同端口 HTTP 自动 301 跳转 HTTPS）' : ''}${httpRedirectServer ? ` | 另监听 HTTP :${serverConfig.ssl.httpRedirectPort} 跳转` : ''}
   ➜  无线信令:   ${wsProto}://${displayHost}:${PORT}/ws/lan
   ➜  账号系统:   ${authSum.ready ? `已就绪（用户 ${dbSum.usersCount} | 注册: ${authSum.allowRegister ? '开放' : '关闭'} | 发信: ${mailDesc}）` : authSum.enabled ? `SQLite 未就绪（${dbSum.error}）` : '已禁用'}
   ➜  数据文件:   ${dbSum.ready ? dbSum.path : '未启用'}

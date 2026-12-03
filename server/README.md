@@ -49,7 +49,7 @@ copy config.example.json config.json   # macOS / Linux 请使用 cp
 | `ssl.keyPath` | `SSL_KEY_PATH` | 空 | SSL 私钥文件路径（如 `./certs/fiume.cn.key`；推荐下载腾讯云 **Nginx 格式**证书包） |
 | `ssl.certPath` | `SSL_CERT_PATH` | 空 | SSL 完整证书链文件路径（如 `./certs/fiume.cn_bundle.crt` 或 `.pem`） |
 | `ssl.caPath` | `SSL_CA_PATH` | 空 | 可选，仅当证书文件未包含中间证书链时单独指定 CA 链路径 |
-| `ssl.httpRedirectPort` | `SSL_HTTP_REDIRECT_PORT` | `0` | 可选，额外监听的 HTTP 跳转端口（如 `80` 或 `3080`），访问时自动 301 跳转至 HTTPS；`0` 表示关闭 |
+| `ssl.httpRedirectPort` | `SSL_HTTP_REDIRECT_PORT` | `0` | 可选，**额外**监听一个独立 HTTP 端口（如 `80`）自动 301 跳转至 HTTPS；注：启用 `ssl.enabled` 后主端口本身已**内置同端口 HTTP→HTTPS 自动跳转**，通常保持 `0` 即可 |
 | `adminToken` | `ADMIN_TOKEN` | 空 | 通用站主主口令（未单独配置 `magnet.token` / `tts.token` / `logging.statsToken` 时自动作为兜底口令） |
 | `magnet.enabled` | `ENABLE_MAGNET` | `true` | 是否启用 `/api/magnet/*` 磁力边下边播模块（未安装 `webtorrent` 时自动降级禁用，不影响其他零依赖能力） |
 | `magnet.token` | `MAGNET_TOKEN` | 兜底复用 `adminToken` | **严格私有门禁**：无口令直接 `401` 拒绝访问，外网端口转发强烈建议配置 |
@@ -116,6 +116,7 @@ server/
 │  ├─ auth.mjs            # /api/auth/* 邮箱验证码注册、登录、重置密码、资料更新与管理员测试发信
 │  ├─ admin.mjs           # /api/admin/* 管理员后台（用户列表与管理、通知开关配置、发信审计日志）
 │  ├─ countdowns.mjs      # /api/countdowns/* 倒数日与纪念日云端同步、批量导入与测试提醒邮件
+│  ├─ apitester.mjs       # /api/dev/proxy & /api/dev/ws-probe HTTP 跨域代理与 WSS/TLS 握手深度探测
 │  ├─ speedtest.mjs       # /api/speedtest/* 局域网与自建节点网速测试接口
 │  ├─ sporttery.mjs       # /api/sporttery/results（兼容 /api/matches/results）体彩赛果代理与缓存
 │  ├─ magnet.mjs          # /api/magnet/* 磁力/种子按需流媒体、ffmpeg 兼容转码与省磁盘缓存管理
@@ -153,7 +154,7 @@ server/
    - 局域网 WebSocket 信令自动升级为 `wss://你的域名:3000/ws/lan`；
    - 登录会话 Cookie 自动附加 `Secure` 属性；
    - 屏幕录制、摄像头、剪贴板、PWA 安装等仅限 HTTPS 的浏览器能力全部解锁；
-   - 如果同时希望访问 HTTP 端口自动跳 HTTPS，可将 `httpRedirectPort` 设为对应端口（如 `80` 或 `3080`）。
+   - **内置同端口 HTTP → HTTPS 自动跳转**：无需额外配置 `httpRedirectPort`（保持 `0` 即可），直接访问 `http://你的域名:3000/` 会自动 301 跳转至 `https://你的域名:3000/`；仅当你需要额外监听 `80` 等独立 HTTP 端口时才需填写 `httpRedirectPort`。
 
 ### 方式二：前置 Nginx 反向代理（若服务器已安装 Nginx）
 

@@ -2,7 +2,6 @@ import {
   Hash,
   Braces,
   Clock,
-  Regex,
   KeyRound,
   GitCompare,
   LetterText,
@@ -24,7 +23,6 @@ export const plannedTools: PlannedTool[] = [
   { name: '哈希计算', category: 'encode', icon: Hash, description: 'MD5、SHA-1、SHA-256 等' },
   { name: 'JSON 格式化', category: 'dev', icon: Braces, description: '格式化、压缩、校验、树形查看' },
   { name: '时间戳转换', category: 'dev', icon: Clock, description: 'Unix 时间戳与日期互转' },
-  { name: '正则测试', category: 'dev', icon: Regex, description: '实时匹配高亮与分组' },
   { name: '密码生成器', category: 'generate', icon: KeyRound, description: '高强度随机密码' },
 ]
 

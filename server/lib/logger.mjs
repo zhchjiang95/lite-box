@@ -166,6 +166,14 @@ export function classifyFeature(method, pathname, parsedUrl) {
     return { feature: '倒数日 · 云端管理', endpoint: `${method} /api/countdowns`, isPollNoise: false }
   }
 
+  // 4.6 开发者 API 代理与 WS/WSS 探测
+  if (pathname === '/api/dev/proxy') {
+    return { feature: '接口测试 · HTTP 代理', endpoint: 'POST /api/dev/proxy', isPollNoise: false }
+  }
+  if (pathname === '/api/dev/ws-probe') {
+    return { feature: '接口测试 · WS/WSS 探测', endpoint: 'POST /api/dev/ws-probe', isPollNoise: false }
+  }
+
   // 5. 运维统计与管理后台
   if (pathname.startsWith('/api/admin/logs')) {
     return { feature: '系统运维 · 日志统计', endpoint: `${method} ${pathname}`, isPollNoise: method === 'GET' }

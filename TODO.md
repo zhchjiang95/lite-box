@@ -127,7 +127,7 @@
 - [x] **JSON 与 TypeScript / YAML / CSV / TOML 互转（`data-convert`）**：支持 JSON、YAML、TOML、CSV/TSV 5 种源格式自动识别与双向互转，一键生成合并异构数组推断可选字段的 TypeScript 接口与 Zod Schema，支持点号嵌套展平/反展平、Key 排序、语法高亮、可视化表格预览、文件拖放及 Excel 兼容 CSV 导出
   - *技术方案*：`js-yaml` + `smol-toml` + RFC 4180 CSV 状态机 + 自研 AST 级 TS/Zod 推断引擎 + `highlight.js` 按需高亮
 - [ ] **时间戳转换（`timestamp`）**：实时 Unix 秒/毫秒时间戳、与本地/UTC/任意时区日期互转、常用相对时间计算
-- [ ] **正则表达式测试（`regex-tester`）**：实时匹配高亮、捕获组详情展示、常用正则速查库（邮箱、手机号、身份证、URL、IPv4 等）
+- [x] **正则表达式测试（`regex-tester`）**：实时匹配高亮、捕获组与命名分组详情、替换/拆分预览、中文词法解析、多语言代码生成、单元测试断言与常用正则速查库
 - [x] **颜色空间转换与对比度检查（`color-converter`）**：支持 HEX(3/4/6/8)、RGB/RGBA、HSL/HSLA、OKLCH（含正向/逆向矩阵与 sRGB 色域溢出检测）、CMYK、HSV 与 CSS 命名色实时双向互转，内置屏幕吸管取色、OKLCH 11 阶设计色板（一键导出 CSS 变量 / Tailwind v4 `@theme`）、和谐配色推荐、WCAG 2.1 无障碍对比度体检与“保持色相一键修正至 AA/AAA 达标”，以及支持 `in oklch` 插值的现代 CSS 渐变生成器与 1600×900 PNG 导出
 - [ ] **Cron 表达式生成与解析（`cron-parser`）**：可视化配置 Cron 表达式，语义化中文解释并列出未来 10 次执行时间
 - [ ] **代码压缩与美化（`code-format`）**：HTML / CSS / JS / SQL 格式化与压缩
