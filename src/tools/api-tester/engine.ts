@@ -40,10 +40,9 @@ export function getOriginDefaults(): { httpOrigin: string; wsOrigin: string } {
 }
 
 export function createDefaultHttpDraft(): HttpRequestDraft {
-  const { httpOrigin } = getOriginDefaults()
   return {
     method: 'GET',
-    url: `${httpOrigin}/healthz`,
+    url: '',
     params: [createEmptyRow()],
     headers: [createEmptyRow('Accept', 'application/json', true)],
     auth: createDefaultAuth(),

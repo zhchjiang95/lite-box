@@ -9,7 +9,6 @@ import { HttpPanel } from './HttpPanel'
 import { WsPanel } from './WsPanel'
 import {
   createDefaultHttpDraft,
-  getOriginDefaults,
   loadHistory,
   pushHistory,
   saveHistory,
@@ -31,7 +30,7 @@ export default function ApiTesterTool() {
 
   const [tab, setTab] = useState<ProtocolTab>('ws')
   const [httpDraft, setHttpDraft] = useState<HttpRequestDraft>(() => createDefaultHttpDraft())
-  const [wsUrl, setWsUrl] = useState(() => `${getOriginDefaults().wsOrigin}/ws/lan?channel=transfer`)
+  const [wsUrl, setWsUrl] = useState('')
   const [wsProtocols, setWsProtocols] = useState('')
   const [history, setHistory] = useState<SavedHistoryEntry[]>(() => loadHistory())
   const [showHistory, setShowHistory] = useState(false)

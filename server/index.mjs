@@ -38,6 +38,7 @@ import { getAuthSummary, handleAuthRoutes, resolveAuthUser } from './routes/auth
 import { handleAdminRoutes } from './routes/admin.mjs'
 import { handleCountdownRoutes } from './routes/countdowns.mjs'
 import { handleApiTesterRoutes } from './routes/apitester.mjs'
+import { handleWebdavRoutes } from './routes/webdav.mjs'
 import { handleSpeedtestRoutes } from './routes/speedtest.mjs'
 import { handleSportteryRoutes } from './routes/sporttery.mjs'
 import {
@@ -128,6 +129,7 @@ const requestHandler = async (req, res) => {
     if (await handleAdminRoutes(req, res, pathname, parsedUrl, { alertMonitor })) return
     if (await handleCountdownRoutes(req, res, pathname)) return
     if (await handleApiTesterRoutes(req, res, pathname)) return
+    if (await handleWebdavRoutes(req, res, pathname)) return
     if (handleSpeedtestRoutes(req, res, pathname, parsedUrl)) return
     if (await handleSportteryRoutes(req, res, pathname, parsedUrl)) return
     if (await handleMagnetRoutes(req, res, pathname, parsedUrl)) return

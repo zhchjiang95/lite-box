@@ -174,6 +174,15 @@ export function classifyFeature(method, pathname, parsedUrl) {
     return { feature: '接口测试 · WS/WSS 探测', endpoint: 'POST /api/dev/ws-probe', isPollNoise: false }
   }
 
+  // 4.7 WebDAV 代理转发
+  if (pathname.startsWith('/api/webdav/')) {
+    if (pathname === '/api/webdav/test') return { feature: 'WebDAV · 连接测试', endpoint: 'POST /api/webdav/test', isPollNoise: false }
+    if (pathname === '/api/webdav/list') return { feature: 'WebDAV · 浏览目录', endpoint: 'POST /api/webdav/list', isPollNoise: false }
+    if (pathname === '/api/webdav/upload') return { feature: 'WebDAV · 上传文件', endpoint: 'POST /api/webdav/upload', isPollNoise: false }
+    if (pathname === '/api/webdav/download') return { feature: 'WebDAV · 下载预览', endpoint: 'POST /api/webdav/download', isPollNoise: false }
+    return { feature: 'WebDAV · 文件管理', endpoint: `POST ${pathname}`, isPollNoise: false }
+  }
+
   // 5. 运维统计与管理后台
   if (pathname.startsWith('/api/admin/logs')) {
     return { feature: '系统运维 · 日志统计', endpoint: `${method} ${pathname}`, isPollNoise: method === 'GET' }

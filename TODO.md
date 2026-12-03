@@ -70,6 +70,8 @@
 
 ## 三之二、文件处理（`file`）
 
+- [x] **WebDAV 网盘连接（`webdav-client`）**：直接在网页连接坚果云、Alist、群晖/飞牛 NAS、Nextcloud 等 WebDAV 服务，支持「后端流式安全代理（免 CORS，登录后可用，管理员可直连内网 NAS 及可选忽略自签名证书）」与「浏览器直连」双模式，支持连接书签管理、目录面包屑浏览、拖拽批量上传（含进度条）、新建文件夹与文本笔记、重命名、删除、下载，以及图片/音视频/PDF 在线预览和文本/Markdown/JSON 在线编辑写回
+  - *技术方案*：零依赖后端路由 `server/routes/webdav.mjs`（原生 `http/https` 流式转发 + SSRF 私网拦截）+ 前端原生 `DOMParser` RFC 4918 Multi-Status XML 命名空间无关解析器
 - [x] **ZIP 在线解压与预览（`zip-extract`）**：纯浏览器本地压缩包资源管理器，支持标准 ZIP / ZIP64 与 AES-256 / ZipCrypto 密码加密包解密、智能识别 UTF-8 / Windows GB18030(GBK) / Big5 / Shift-JIS / EUC-KR 防乱码、嵌套目录树浏览与全包搜索、自动隐藏 `__MACOSX`/`.DS_Store` 系统垃圾文件、免解压在线预览图片（含 HEIC）/ 代码语法高亮（含 JSON 美化与编码切换）/ PDF / 音视频 / 嵌套 ZIP 钻取与 Hex 文件头检视，以及 Chrome/Edge 原生 File System Access API 流式一键解压到本地文件夹与勾选项重打包下载
   - *技术方案*：`@zip.js/zip.js`（Web Worker + 原生流式解压 + Web Crypto AES 解密）+ Zip Slip 安全路径消毒 + File System Access API + `highlight.js` 按需高亮
 - [x] **字体编辑器与子集裁剪（`font-editor`）**：纯浏览器本地 TTF / OTF / WOFF 字体字形编辑器与瘦身裁剪工具，毫秒级解析万字中文字库全部 Unicode 码点与区段统计，支持可视化字形网格点选删字、输入/粘贴批量删字、按字符区段一键清理，以及「仅保留指定字（快捷删除其余全部）」白名单模式（含缺失字符提示与数字/字母/标点快捷字符包），支持修改字体族名/字重/版权、导出精简 TTF / WOFF / SVG、生成 `@font-face` CSS 并原地打字检验裁剪效果
@@ -156,6 +158,8 @@
 
 - [x] **磁力在线播放（`magnet-player`）**：配合独立后端 `server/routes/magnet.mjs` 实现 `magnet:?` 磁力链接与 `.torrent` 种子边下边播，内置省磁盘按需拉流（不自动全量下载、最大任务 LRU 淘汰、空闲 30 分钟自动删盘、一键清空缓存与盘符剩余空间实时监控）、原生 HTTP `206 Range` 拖动秒播、本机 `ffmpeg` 自动探测（支持 `remux` 轻转封装与 `H.264` 全兼容转码）、种子内/本地 `.srt/.vtt` 字幕加载、一键唤起 PotPlayer/VLC/IINA 外置播放器直链，以及外网部署强口令 `MAGNET_TOKEN` 鉴权与上行限速保护
   - *技术方案*：后端按需可选依赖 `webtorrent` + 本机 `ffmpeg` 流式管道 + `fs.statfsSync` 磁盘监控 + 前端 HTML5 `<video>` 与外置播放器协议唤起
+- [x] **视频大小压缩（`video-compress`）**：纯浏览器本地高速视频瘦身工作台，支持按目标文件大小（MB，内置微信/Discord/邮件等 6 档快捷大小与百分比缩放）自动反算最优音视频码率、5 套场景画质预设（高清均衡/社交省流/极致瘦身/WebM 高压缩/无声轻量画面）及自定义码率/分辨率（偶数像素对齐）/帧率/音轨（直拷/128k/96k/64k/静音）/时间段裁剪，内置 MP4 `FastStart` 流式秒播优化、实时体积预估与可行性预警、原片/压缩后双源画质对比播放与多版本历史下载
+  - *技术方案*：`mediabunny` + 浏览器原生 `WebCodecs` 硬件加速转码（MP4 H.264 + AAC/Opus 与 WebM VP9 + Opus），不支持环境自动平滑降级 `MediaRecorder` 兼容模式
 - [x] **视频转 GIF 动图（`video-to-gif`）**：纯浏览器本地截取视频片段生成高画质调色板 GIF，内置可视化胶片双柄时间轴（支持左右手柄微调、整体平移与区间循环试播）、4 套画质预设（微信表情包/文档演示/高清动图/丝滑高帧）、5 种裁切比例（原比例/1:1/16:9/4:3/9:16）、倍速/倒放/往返回弹（Boomerang）、逐帧独立与全局共享双调色板、4×4 Bayer 有序抖动抗色带、表情包配文烧录及多版本体积画质对比
   - *技术方案*：离屏 `<video>` 精确抽帧 + Canvas 2D 裁切与 Bayer 有序抖动 + `gifenc`（9 KB 极速纯 JS GIF 编码器）
 - [x] **视频逐帧截图提取（`video-frames`）**：纯浏览器本地精确到帧预览视频，支持键盘微调单帧（`←`/`→`、`24/25/30/60 fps` 步进）、倍速播放与时间码精确定位、一键截取高清帧/直接写入剪贴板、PNG/JPEG/WebP 与分辨率规格定制、可选烧录时间码水印、独立离屏按均匀张数/时间间隔/帧率批量抽帧打包 ZIP、高清大图灯箱预览及一键生成电影分镜缩略图拼图板（Contact Sheet）
